@@ -1,0 +1,119 @@
+# The repos the night crew works on (all of kartikey-codes' own, non-archived repos).
+# sonar_project_key is empty where the repo is not on SonarQube Cloud yet.
+repos:
+  - name: AutoCloudfareConnect_Setup
+    github: kartikey-codes/AutoCloudfareConnect_Setup
+    path: ~/code/targets/AutoCloudfareConnect_Setup
+    sonar_project_key: "kartikey-codes_AutoCloudfareConnect_Setup"
+  - name: AutoProxyConnector
+    github: kartikey-codes/AutoProxyConnector
+    path: ~/code/targets/AutoProxyConnector
+    sonar_project_key: "kartikey-codes_AutoProxyConnector"
+  - name: bfhlcampus
+    github: kartikey-codes/bfhlcampus
+    path: ~/code/targets/bfhlcampus
+    sonar_project_key: ""
+  - name: BFHL_Assignment1
+    github: kartikey-codes/BFHL_Assignment1
+    path: ~/code/targets/BFHL_Assignment1
+    sonar_project_key: ""
+  - name: bfhl_frontend_kartikey
+    github: kartikey-codes/bfhl_frontend_kartikey
+    path: ~/code/targets/bfhl_frontend_kartikey
+    sonar_project_key: ""
+  - name: cardel
+    github: kartikey-codes/cardel
+    path: ~/code/targets/cardel
+    sonar_project_key: "kartikey-codes_cardel"
+  - name: CloudFlareAutoConnectorTool
+    github: kartikey-codes/CloudFlareAutoConnectorTool
+    path: ~/code/targets/CloudFlareAutoConnectorTool
+    sonar_project_key: "kartikey-codes_CloudFlareAutoConnectorTool"
+  - name: college-eateries
+    github: kartikey-codes/college-eateries
+    path: ~/code/targets/college-eateries
+    sonar_project_key: "kartikey-codes_college-eateries"
+  - name: datasets
+    github: kartikey-codes/datasets
+    path: ~/code/targets/datasets
+    sonar_project_key: ""
+  - name: Demo-video
+    github: kartikey-codes/Demo-video
+    path: ~/code/targets/Demo-video
+    sonar_project_key: ""
+  - name: DEMOPORTFOLIO
+    github: kartikey-codes/DEMOPORTFOLIO
+    path: ~/code/targets/DEMOPORTFOLIO
+    sonar_project_key: "kartikey-codes_DEMOPORTFOLIO"
+  - name: Ethereum-Deposit-Tracker
+    github: kartikey-codes/Ethereum-Deposit-Tracker
+    path: ~/code/targets/Ethereum-Deposit-Tracker
+    sonar_project_key: ""
+  - name: FTPdemo
+    github: kartikey-codes/FTPdemo
+    path: ~/code/targets/FTPdemo
+    sonar_project_key: "kartikey-codes_FTPdemo"
+  - name: hacktoberfest-ContributorShowcase
+    github: kartikey-codes/hacktoberfest-ContributorShowcase
+    path: ~/code/targets/hacktoberfest-ContributorShowcase
+    sonar_project_key: "kartikey-codes_hacktoberfest-ContributorShowcase"
+  - name: Insurace-provider-Merged
+    github: kartikey-codes/Insurace-provider-Merged
+    path: ~/code/targets/Insurace-provider-Merged
+    sonar_project_key: "kartikey-codes_Insurace-provider-Merged"
+  - name: kartikey-codes
+    github: kartikey-codes/kartikey-codes
+    path: ~/code/targets/kartikey-codes
+    sonar_project_key: "kartikey-codes_kartikey-codes"
+  - name: kartikey_bfhl-challenge
+    github: kartikey-codes/kartikey_bfhl-challenge
+    path: ~/code/targets/kartikey_bfhl-challenge
+    sonar_project_key: ""
+  - name: LatestPersonalPortfolio
+    github: kartikey-codes/LatestPersonalPortfolio
+    path: ~/code/targets/LatestPersonalPortfolio
+    sonar_project_key: ""
+  - name: LMS-Platform
+    github: kartikey-codes/LMS-Platform
+    path: ~/code/targets/LMS-Platform
+    sonar_project_key: ""
+  - name: lottery-ship
+    github: kartikey-codes/lottery-ship
+    path: ~/code/targets/lottery-ship
+    sonar_project_key: "kartikey-codes_lottery-ship"
+  - name: MedTalkAI
+    github: kartikey-codes/MedTalkAI
+    path: ~/code/targets/MedTalkAI
+    sonar_project_key: "kartikey-codes_MedTalkAI"
+  - name: MFCWEB
+    github: kartikey-codes/MFCWEB
+    path: ~/code/targets/MFCWEB
+    sonar_project_key: "kartikey-codes_MFCWEB"
+  - name: OCR_NEW
+    github: kartikey-codes/OCR_NEW
+    path: ~/code/targets/OCR_NEW
+    sonar_project_key: ""
+  - name: portfolio
+    github: kartikey-codes/portfolio
+    path: ~/code/targets/portfolio
+    sonar_project_key: "kartikey-codes_portfolio"
+  - name: projectdisplay
+    github: kartikey-codes/projectdisplay
+    path: ~/code/targets/projectdisplay
+    sonar_project_key: "kartikey-codes_projectdisplay"
+  - name: pypirecom-backend
+    github: kartikey-codes/pypirecom-backend
+    path: ~/code/targets/pypirecom-backend
+    sonar_project_key: ""
+  - name: RAG_Chatbot
+    github: kartikey-codes/RAG_Chatbot
+    path: ~/code/targets/RAG_Chatbot
+    sonar_project_key: ""
+  - name: scan-sum
+    github: kartikey-codes/scan-sum
+    path: ~/code/targets/scan-sum
+    sonar_project_key: "kartikey-codes_scan-sum"
+  - name: test-data
+    github: kartikey-codes/test-data
+    path: ~/code/targets/test-data
+    sonar_project_key: ""
