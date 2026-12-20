@@ -1,0 +1,6 @@
+# The repos the night crew works on. Copy to repos.yaml.
+repos:
+  - name: example-repo
+    github: your-user/example-repo
+    path: ~/code/targets/example-repo
+    sonar_project_key: your-org_example-repo

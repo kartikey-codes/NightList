@@ -1,0 +1,12 @@
+node_modules/
+coverage/
+coverage.xml
+.coverage
+__pycache__/
+*.egg-info/
+.venv/
+.env
+.omega/
+worktrees/
+runs/*.jsonl
+!runs/.gitkeep
