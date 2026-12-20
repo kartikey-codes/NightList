@@ -1,0 +1,311 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { Crash, formatQueue, intake, planner, prBody, reporter, taskLine } from "../../orchestrator/agents.ts";
+import { newNightState, runNight } from "../../orchestrator/night.ts";
+import { stepReached } from "../../orchestrator/types.ts";
+import { makeCrew, task } from "./helpers.ts";
+
+async function seed(crew: ReturnType<typeof makeCrew>, ...ids: string[]) {
+  await crew.deps.store.add(ids.map((id) => task(id)));
+}
+
+describe("a normal night", () => {
+  it("works every task through Builder and Gatekeeper and reports", async () => {
+    const crew = makeCrew();
+    await seed(crew, "aa11", "bb22");
+    const state = newNightState();
+    const result = await runNight(crew.deps, { state });
+
+    expect(result.order).toEqual(["aa11", "bb22"]);
+    const tasks = await crew.deps.store.list();
+    expect(tasks.map((t) => t.status)).toEqual(["done", "done"]);
+    expect(tasks[0]).toMatchObject({ step: "pr_opened", branch: "nightlist/aa11", base: "main", attempts: 1 });
+    expect(tasks[0].pr_url).toBe("https://github.com/me/app/pull/1");
+    expect(crew.tirion.calls()).toHaveLength(2);
+    expect(crew.git.commits[0]).toBe("nightlist(aa11): do aa11");
+
+    // Tirion was called the way the brief says, with the task file and a minimal env.
+    const call = crew.tirion.calls()[0];
+    expect(call).toContain("--format result-json --prompt-permission-mode fail-on-ask --session-id nl-aa11 --resume-existing");
+    expect(call).toContain(`--cd ${join(crew.dir, "worktrees", "aa11")} --timeout 60`);
+    expect(crew.tirion.lastEnv()).not.toMatch(/TELEGRAM|GITHUB_TOKEN|SONAR/);
+    const saved = JSON.parse(readFileSync(join(crew.runsDir, "tasks", "aa11", "tirion.json"), "utf8"));
+    expect(saved.result.final_text).toBe("Added a README");
+    expect(readFileSync(join(crew.runsDir, "tasks", "aa11", "task.md"), "utf8")).toContain("Do not run git commit");
+
+    // Telegram: start, one message per task, the report.
+    expect(crew.notices[0]).toContain("Night run started: 2 task(s)");
+    expect(crew.notices.filter((n) => n.startsWith("\u2705"))).toHaveLength(2);
+    expect(crew.notices.at(-1)).toContain("2 done, 0 failed");
+    expect(result.report).toBe(crew.notices.at(-1));
+
+    // Log: timestamped lines with agent and task id, JSON events beside them.
+    const log = crew.logText();
+    expect(log).toMatch(/^\d{4}-\d\d-\d\dT[\d:]+Z \[planner\] task=- planned 2 task\(s\)/m);
+    expect(log).toMatch(/\[builder\] task=aa11 running tirion/);
+    expect(log).toMatch(/\[gatekeeper\] task=bb22 opened draft PR/);
+    expect(log).toMatch(/\[workflow\] task=- step.finished execute/);
+    expect(existsSync(join(crew.runsDir, "events.jsonl"))).toBe(true);
+    expect(state).toMatchObject({ running: false, finished: 2, total: 2, current: null });
+  });
+
+  it("does nothing when the queue is empty", async () => {
+    const crew = makeCrew();
+    const result = await runNight(crew.deps);
+    expect(result.order).toEqual([]);
+    expect(result.report).toContain("Nothing queued");
+  });
+
+  it("running again after a finished night repeats nothing", async () => {
+    const crew = makeCrew();
+    await seed(crew, "aa11");
+    await runNight(crew.deps);
+    await runNight(crew.restart());
+    expect(crew.tirion.calls()).toHaveLength(1);
+    expect(crew.git.published).toEqual(["aa11"]);
+  });
+});
+
+describe("pull the plug", () => {
+  it("a crash after the PR step: restart opens no second PR and does not re-run Tirion", async () => {
+    const crew = makeCrew({
+      afterStep: (_id, step) => {
+        if (step === "pr_opened") throw new Crash("kill -9 right after the PR was opened");
+      },
+    });
+    await seed(crew, "aa11", "bb22");
+    await expect(runNight(crew.deps)).rejects.toBeInstanceOf(Crash);
+
+    const midway = await crew.deps.store.get("aa11");
+    expect(midway).toMatchObject({ status: "pr_opened", step: "pr_opened" });
+    expect(midway?.pr_url).toBeTruthy();
+    expect(crew.git.published).toEqual(["aa11"]);
+    expect(crew.tirion.calls()).toHaveLength(1);
+
+    // A new process over the same files.
+    const state = newNightState();
+    await runNight(crew.restart(), { resume: true, state });
+
+    expect(crew.git.published).toEqual(["aa11", "bb22"]); // aa11 not published again
+    expect(crew.git.worktrees).toEqual(["app:aa11", "app:bb22"]);
+    expect(crew.tirion.calls()).toHaveLength(2); // one per task, none repeated
+    expect((await crew.deps.store.list()).map((t) => t.status)).toEqual(["done", "done"]);
+    expect(crew.logText()).toContain("picked up again at task 1 of 2, step pr_opened");
+    expect(crew.notices.filter((n) => n.includes("aa11")).length).toBeGreaterThan(0);
+  });
+
+  it("a crash between Tirion and the commit resumes at the commit", async () => {
+    const crew = makeCrew({
+      afterStep: (_id, step) => {
+        if (step === "tirion") throw new Crash("killed after tirion");
+      },
+    });
+    await seed(crew, "aa11");
+    await expect(runNight(crew.deps)).rejects.toBeInstanceOf(Crash);
+    expect(crew.git.commits).toHaveLength(0);
+
+    await runNight(crew.restart());
+    expect(crew.tirion.calls()).toHaveLength(1);
+    expect(crew.git.worktrees).toHaveLength(1);
+    expect(crew.git.commits).toHaveLength(1);
+    expect(crew.logText()).toContain("picked up again at task 1 of 1, step tirion");
+    expect((await crew.deps.store.get("aa11"))?.status).toBe("done");
+  });
+
+  it("a crash right after the worktree resumes at Tirion", async () => {
+    const crew = makeCrew({
+      afterStep: (_id, step) => {
+        if (step === "worktree") throw new Crash("killed early");
+      },
+    });
+    await seed(crew, "aa11");
+    await expect(runNight(crew.deps)).rejects.toBeInstanceOf(Crash);
+    await runNight(crew.restart());
+    expect(crew.git.worktrees).toHaveLength(1);
+    expect(crew.tirion.calls()).toHaveLength(1);
+    expect((await crew.deps.store.get("aa11"))?.status).toBe("done");
+  });
+});
+
+describe("things going wrong", () => {
+  it("a Tirion failure marks the task failed with the reason and moves on", async () => {
+    const crew = makeCrew();
+    await seed(crew, "aa11", "bb22");
+    crew.tirion.setMode("fail");
+    await runNight(crew.deps);
+    const [first, second] = await crew.deps.store.list();
+    expect(first).toMatchObject({ status: "failed", step: "worktree" });
+    expect(first.reason).toContain("the model gave up");
+    expect(second.status).toBe("failed");
+    expect(crew.notices.some((n) => n.startsWith("\u274c Failed: app: do aa11"))).toBe(true);
+    expect(crew.git.published).toEqual([]);
+  });
+
+  it("exit 75 is retried, then carried over with the reason", async () => {
+    const crew = makeCrew();
+    await seed(crew, "aa11");
+    crew.tirion.setMode("retry");
+    await runNight(crew.deps);
+    expect(crew.tirion.calls()).toHaveLength(2); // 1 try + 1 retry
+    const t = await crew.deps.store.get("aa11");
+    expect(t).toMatchObject({ status: "carried", step: "worktree" });
+    expect(t?.reason).toContain("tirion retryable");
+
+    // Next night it picks the same task up, reusing its worktree.
+    crew.tirion.setMode("ok");
+    await runNight(crew.restart());
+    expect((await crew.deps.store.get("aa11"))?.status).toBe("done");
+    expect(crew.git.worktrees).toHaveLength(1);
+    expect((await crew.deps.store.get("aa11"))?.attempts).toBe(2);
+  });
+
+  it("exit 143 (timeout) carries the task over", async () => {
+    const crew = makeCrew();
+    await seed(crew, "aa11");
+    crew.tirion.setMode("timeout");
+    await runNight(crew.deps);
+    expect((await crew.deps.store.get("aa11"))?.reason).toContain("tirion timeout");
+    expect((await crew.deps.store.get("aa11"))?.status).toBe("carried");
+  });
+
+  it("output that is not JSON fails the task", async () => {
+    const crew = makeCrew();
+    await seed(crew, "aa11");
+    crew.tirion.setMode("garbage");
+    await runNight(crew.deps);
+    expect((await crew.deps.store.get("aa11"))?.status).toBe("failed");
+  });
+
+  it("no changes means no PR", async () => {
+    const crew = makeCrew();
+    await seed(crew, "aa11");
+    crew.tirion.setMode("nochange");
+    crew.git.ahead = 0;
+    await runNight(crew.deps);
+    const t = await crew.deps.store.get("aa11");
+    expect(t).toMatchObject({ status: "failed", step: "tirion" });
+    expect(t?.reason).toContain("tirion made no changes: nothing needed doing");
+    expect(crew.git.published).toEqual([]);
+  });
+
+  it("a GitHub error carries the task over without losing its build", async () => {
+    const crew = makeCrew();
+    await seed(crew, "aa11");
+    crew.git.failPublish = "gh: rate limited";
+    await runNight(crew.deps);
+    const t = await crew.deps.store.get("aa11");
+    expect(t).toMatchObject({ status: "carried", step: "built" });
+    expect(t?.reason).toBe("error: gh: rate limited");
+
+    crew.git.failPublish = undefined;
+    await runNight(crew.restart());
+    expect(crew.tirion.calls()).toHaveLength(1);
+    expect((await crew.deps.store.get("aa11"))?.status).toBe("done");
+  });
+
+  it("a Telegram failure does not stop the night", async () => {
+    const crew = makeCrew({
+      notify: async () => {
+        throw new Error("telegram is down");
+      },
+    });
+    await seed(crew, "aa11");
+    await runNight(crew.deps);
+    expect((await crew.deps.store.get("aa11"))?.status).toBe("done");
+    expect(crew.logText()).toContain("could not send Telegram message: telegram is down");
+  });
+
+  it("at the stop time no new task starts and the rest carry over", async () => {
+    const crew = makeCrew();
+    await seed(crew, "aa11", "bb22");
+    await runNight(crew.deps, { shouldStop: () => true });
+    const tasks = await crew.deps.store.list();
+    expect(tasks.map((t) => t.status)).toEqual(["carried", "carried"]);
+    expect(tasks[0].reason).toContain("the night ended");
+    expect(crew.tirion.calls()).toEqual([]);
+  });
+
+  it("a task that was in flight still finishes after the stop time", async () => {
+    const crew = makeCrew({
+      afterStep: (_id, step) => {
+        if (step === "worktree") throw new Crash("killed");
+      },
+    });
+    await seed(crew, "aa11", "bb22");
+    await expect(runNight(crew.deps)).rejects.toBeInstanceOf(Crash);
+    await runNight(crew.restart(), { shouldStop: () => true });
+    const [first, second] = await crew.deps.store.list();
+    expect(first.status).toBe("done");
+    expect(second.status).toBe("carried");
+  });
+
+  it("/run n: only the chosen task runs and the others stay queued", async () => {
+    const crew = makeCrew();
+    await seed(crew, "aa11", "bb22");
+    await runNight(crew.deps, { only: "bb22" });
+    expect((await crew.deps.store.list()).map((t) => t.status)).toEqual(["queued", "done"]);
+  });
+});
+
+describe("agents", () => {
+  it("Intake adds tasks, ignores repeats and passes on unclear items", async () => {
+    const crew = makeCrew({
+      parse: async () => ({
+        tasks: [task("aa11"), task("bb22")],
+        unclear: [{ text: "zzz: x", reason: "unknown repo 'zzz'" }],
+      }),
+    });
+    const first = await intake(crew.deps, "tonight: ...");
+    expect(first).toMatchObject({ added: ["aa11", "bb22"], duplicates: [] });
+    expect(first.unclear).toHaveLength(1);
+    const again = await intake(crew.deps, "tonight: ...");
+    expect(again).toMatchObject({ added: [], duplicates: ["aa11", "bb22"] });
+    expect(crew.logText()).toContain("[intake] task=- unclear: zzz: x");
+  });
+
+  it("Intake with only unclear items adds nothing", async () => {
+    const crew = makeCrew({ parse: async () => ({ tasks: [], unclear: [{ text: "x", reason: "r" }] }) });
+    expect((await intake(crew.deps, "tonight: x")).added).toEqual([]);
+  });
+
+  it("Planner orders in-flight, then queued, then carried (FIFO inside each)", async () => {
+    const crew = makeCrew();
+    await seed(crew, "q1", "c1", "r1", "q2", "d1");
+    await crew.deps.store.mark("c1", { status: "carried" });
+    await crew.deps.store.mark("r1", { status: "running" });
+    await crew.deps.store.mark("d1", { status: "done" });
+    expect((await planner(crew.deps)).map((t) => t.id)).toEqual(["r1", "q1", "q2", "c1"]);
+    expect((await planner(crew.deps, "q2")).map((t) => t.id)).toEqual(["q2"]);
+    expect(await planner(crew.deps, "d1")).toEqual([]);
+  });
+
+  it("formats the queue and the report", async () => {
+    const crew = makeCrew();
+    await seed(crew, "aa11", "bb22", "cc33");
+    await crew.deps.store.mark("aa11", { status: "done", prUrl: "https://pr/1" });
+    await crew.deps.store.mark("bb22", { status: "failed", reason: "boom" });
+    const tasks = await crew.deps.store.list();
+    expect(formatQueue([])).toBe("The queue is empty.");
+    expect(formatQueue(tasks)).toContain("1. \u2705 app: do aa11 [aa11] https://pr/1");
+    expect(formatQueue(tasks)).toContain("2. \u274c app: do bb22 [bb22] (boom)");
+    expect(formatQueue(tasks)).toContain("3. \u23f3 app: do cc33 [cc33]\n".trim());
+    expect(taskLine({ ...tasks[2], status: "running" })).toContain("(running)");
+    const text = reporter(tasks, new Date("2026-12-21T06:00:00Z"));
+    expect(text.split("\n")[0]).toBe("NightList report 2026-12-21: 1 done, 1 failed, 0 carried, 1 waiting");
+    expect(reporter([], new Date())).toContain("Nothing queued.");
+  });
+
+  it("builds a PR body from the task", () => {
+    const body = prBody({ ...task("aa11"), status: "built", step: "built", attempts: 1, summary: "Added a README" });
+    expect(body).toContain("Task `aa11`");
+    expect(body).toContain("Tirion's summary:** Added a README");
+    expect(prBody({ ...task("aa11"), status: "built", step: "built", attempts: 1 })).not.toContain("summary");
+  });
+
+  it("knows which steps are finished", () => {
+    expect(stepReached(null, "worktree")).toBe(false);
+    expect(stepReached("tirion", "worktree")).toBe(true);
+    expect(stepReached("worktree", "tirion")).toBe(false);
+  });
+});

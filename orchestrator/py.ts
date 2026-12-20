@@ -16,14 +16,16 @@ export interface PyOptions {
   env?: Record<string, string>;
 }
 
+// Plain fields instead of constructor parameter properties: `node orchestrator/main.ts` strips types
+// only, and parameter properties need a transform.
 export class PyError extends Error {
-  constructor(
-    message: string,
-    readonly command: string,
-    readonly args: readonly string[],
-  ) {
+  readonly command: string;
+  readonly args: readonly string[];
+  constructor(message: string, command: string, args: readonly string[]) {
     super(message);
     this.name = new.target.name;
+    this.command = command;
+    this.args = args;
   }
 }
 
@@ -32,46 +34,40 @@ export class PyUsageError extends PyError {}
 
 /** The interpreter could not be started (not installed, bad cwd, ...). */
 export class PySpawnError extends PyError {
-  constructor(
-    command: string,
-    args: readonly string[],
-    readonly original: Error,
-  ) {
+  readonly original: Error;
+  constructor(command: string, args: readonly string[], original: Error) {
     super(`cannot start python for ${command}: ${original.message}`, command, args);
+    this.original = original;
   }
 }
 
 export class PyTimeoutError extends PyError {
-  constructor(
-    command: string,
-    args: readonly string[],
-    readonly timeoutMs: number,
-  ) {
+  readonly timeoutMs: number;
+  constructor(command: string, args: readonly string[], timeoutMs: number) {
     super(`python ${command} timed out after ${timeoutMs} ms`, command, args);
+    this.timeoutMs = timeoutMs;
   }
 }
 
 /** Python exited non-zero. `output` holds the JSON it printed, if any (our CLIs print {ok:false,error}). */
 export class PyExitError extends PyError {
-  constructor(
-    command: string,
-    args: readonly string[],
-    readonly exitCode: number | null,
-    readonly stderr: string,
-    readonly output: unknown,
-  ) {
+  readonly exitCode: number | null;
+  readonly stderr: string;
+  readonly output: unknown;
+  constructor(command: string, args: readonly string[], exitCode: number | null, stderr: string, output: unknown) {
     super(`python ${command} exited with code ${exitCode}: ${describe(stderr, output)}`, command, args);
+    this.exitCode = exitCode;
+    this.stderr = stderr;
+    this.output = output;
   }
 }
 
 /** Python exited 0 but stdout was not JSON. */
 export class PyOutputError extends PyError {
-  constructor(
-    command: string,
-    args: readonly string[],
-    readonly stdout: string,
-  ) {
+  readonly stdout: string;
+  constructor(command: string, args: readonly string[], stdout: string) {
     super(`python ${command} printed output that is not JSON: ${stdout.slice(0, 200)}`, command, args);
+    this.stdout = stdout;
   }
 }
 

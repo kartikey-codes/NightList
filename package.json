@@ -9,6 +9,9 @@
     "node": ">=22.18.0"
   },
   "scripts": {
+    "bot": "node orchestrator/main.ts bot",
+    "night": "node orchestrator/main.ts night",
+    "resume": "node orchestrator/main.ts resume",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage"
   },

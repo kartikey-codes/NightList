@@ -29,7 +29,25 @@ TODO (see docs/ARCHITECTURE.md)
 
 ## Run it
 
-TODO
+Needs Node 22.18+, Python 3.10+, `git`, the `gh` CLI and `tirion` on your PATH.
+
+```bash
+npm install
+python3 -m venv .venv && . .venv/bin/activate && pip install -e ".[dev]"
+cp .env.example .env          # fill in TELEGRAM_BOT_TOKEN, TELEGRAM_ALLOWED_USER_ID, GITHUB_TOKEN, ...
+cp repos.example.yaml repos.yaml
+
+npm run bot      # Telegram bot, always on; starts the night at NIGHT_START, stops new work at NIGHT_STOP_NEW_WORK
+npm run night    # run the night workflow now, once
+npm run resume   # continue from the saved checkpoints after a crash
+```
+
+Talk to the bot (only `TELEGRAM_ALLOWED_USER_ID` is answered):
+
+- `tonight:` then `1. repo-name: what to do` ... queues tasks; unknown repos are asked about
+- `/queue` tasks and status, `/status` what is running now, `/run [n]` start now (all, or task n), `/report` summary so far
+
+Logs are in `runs/` (`night-<date>.log`, `events.jsonl`, `tasks/<id>/tirion.json`) and are committed. State is in `data/state/`.
 
 ## Tools used
 

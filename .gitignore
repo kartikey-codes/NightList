@@ -9,5 +9,7 @@ __pycache__/
 .omega/
 worktrees/
 data/
-runs/*
-!runs/.gitkeep
+# runs/ logs are committed (hackathon requirement); only temp and lock files are ignored
+runs/tmp/
+runs/**/*.tmp
+runs/**/*.lock
