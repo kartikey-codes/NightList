@@ -8,5 +8,6 @@ __pycache__/
 .env
 .omega/
 worktrees/
-runs/*.jsonl
+data/
+runs/*
 !runs/.gitkeep
