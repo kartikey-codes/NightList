@@ -96,6 +96,15 @@ class GitHub:
     def worktree_path(self, task_id: str) -> Path:
         return self.targets_root / ".worktrees" / task_id
 
+    @staticmethod
+    def _within_worktree(worktree: Path, path: str) -> Path:
+        """Resolve ``path`` under ``worktree``, refusing anything that escapes it (CWE-22)."""
+        base = worktree.resolve()
+        target = (base / path).resolve()
+        if target != base and base not in target.parents:
+            raise GitHubError(f"refusing to touch {path!r}: outside the worktree")
+        return target
+
     # -- steps ----------------------------------------------------------------------------------
     def ensure_clone(self, repo: Repo) -> Path:
         path = self.repo_path(repo)
@@ -158,11 +167,12 @@ class GitHub:
         return {"added": added, "removed": removed, "total": added + removed}
 
     def revert_file(self, worktree: Path, path: str) -> None:
+        target = self._within_worktree(worktree, path)
         try:
             self._git(worktree, "checkout", "--", path)
         except GitHubError:
             try:
-                (worktree / path).unlink(missing_ok=True)
+                target.unlink(missing_ok=True)
             except Exception:
                 pass
 

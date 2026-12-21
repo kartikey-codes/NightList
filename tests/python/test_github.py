@@ -109,6 +109,26 @@ def test_commit_all_nothing_to_commit_and_default_base(tmp_path):
     assert fake.ran("rev-list", "origin/main..HEAD")
 
 
+def test_revert_file_checks_out_then_falls_back_to_unlink(tmp_path):
+    gh, fake = make(tmp_path, ("checkout|--", CmdResult(1, "", "no such path")))
+    target = tmp_path / "a.txt"
+    target.write_text("x")
+    gh.revert_file(tmp_path, "a.txt")
+    assert not target.exists()
+    assert fake.ran("checkout", "--", "a.txt")
+
+
+def test_revert_file_rejects_path_traversal(tmp_path):
+    gh, fake = make(tmp_path)
+    outside = tmp_path.parent / "secret.txt"
+    outside.write_text("keep")
+    for bad in ("../secret.txt", "../../etc/passwd", str(outside)):
+        with pytest.raises(GitHubError, match="outside the worktree"):
+            gh.revert_file(tmp_path, bad)
+    assert outside.read_text() == "keep"
+    assert not fake.ran("checkout")
+
+
 def test_push_refuses_default_branch(tmp_path):
     gh, fake = make(tmp_path)
     for bad in ("main", "master", "feature/x"):
