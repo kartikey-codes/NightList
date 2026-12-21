@@ -63,6 +63,11 @@ async function checkpoint(deps: CrewDeps, task: Task, step: TaskStep, patch: Par
 
 const excerpt = (text: string, max = 300) => (text.length > max ? `${text.slice(0, max - 1)}\u2026` : text);
 
+/** One line, at most `max` characters: for Telegram. The full text stays in the log. */
+export function oneLine(text: string, max = 160): string {
+  return excerpt(text.split(/\s+/).filter(Boolean).join(" "), max);
+}
+
 /** Builder: worktree, then Tirion, then the crew's commit. Each finished step is a checkpoint. */
 export async function builderStep(deps: CrewDeps, start: Task): Promise<StepOutcome> {
   let task = start;
@@ -86,7 +91,7 @@ export async function builderStep(deps: CrewDeps, start: Task): Promise<StepOutc
   if (!stepReached(task.step, "tirion")) {
     await say(`running tirion (session nl-${task.id}) in ${worktree}`);
     const result = await runTirion(task, worktree, deps.builder);
-    await say(`tirion ${result.kind} (exit ${result.exitCode}, session ${result.sessionId || "?"}); saved ${result.resultPath}`);
+    await say(`tirion ${result.kind} (exit ${result.exitCode}, session ${result.sessionId || "?"}); saved ${result.resultPath}${result.error ? `; error: ${result.error}` : ""}`);
     if (!result.ok) {
       const retry = result.kind === "retryable" || result.kind === "timeout";
       const reason = `tirion ${result.kind}: ${excerpt(result.error ?? "no details")}`;
@@ -147,7 +152,7 @@ export function statusIcon(task: Task): string {
 
 export function taskLine(task: Task, index?: number): string {
   const head = `${index === undefined ? "" : `${index}. `}${statusIcon(task)} ${task.repo}: ${task.title} [${task.id}]`;
-  const tail = task.pr_url ? ` ${task.pr_url}` : task.reason ? ` (${task.reason})` : task.status !== "queued" ? ` (${task.status})` : "";
+  const tail = task.pr_url ? ` ${task.pr_url}` : task.reason ? ` (${oneLine(task.reason)})` : task.status !== "queued" ? ` (${task.status})` : "";
   return head + tail;
 }
 

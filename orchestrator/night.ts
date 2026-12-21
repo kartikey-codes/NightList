@@ -15,7 +15,7 @@ import {
   tool,
   toolStep,
 } from "@future-agi/omega-core";
-import { Crash, builderStep, gatekeeperStep, planner, reporter } from "./agents.ts";
+import { Crash, builderStep, gatekeeperStep, oneLine, planner, reporter } from "./agents.ts";
 import type { CrewDeps } from "./agents.ts";
 import { IN_FLIGHT } from "./types.ts";
 import type { Task } from "./types.ts";
@@ -54,6 +54,12 @@ interface RunContext {
   crash?: Crash;
 }
 
+/** One short Telegram line for a task that did not finish; the full reason is in the log. */
+export function problemLine(label: string, task: Pick<Task, "repo" | "title">, reason = ""): string {
+  const why = oneLine(reason);
+  return `${label}: ${task.repo}: ${oneLine(task.title, 60)}${why ? ` \u2014 ${why}` : ""}`;
+}
+
 /** Work one task through Builder and Gatekeeper, telling the operator how it went. */
 export async function runTask(deps: CrewDeps, task: Task): Promise<Task> {
   const say = (agent: string, message: string) => deps.log.log(agent, message, task.id);
@@ -70,7 +76,7 @@ export async function runTask(deps: CrewDeps, task: Task): Promise<Task> {
     if (outcome.ok) outcome = await gatekeeperStep(deps, outcome.task);
     if (!outcome.ok) {
       await say("supervisor", `${outcome.task.status}: ${outcome.task.reason ?? ""}`);
-      await tell(`${outcome.task.status === "failed" ? "\u274c Failed" : "\u23ed Carried over"}: ${outcome.task.repo}: ${outcome.task.title}\n${outcome.task.reason ?? ""}`);
+      await tell(problemLine(outcome.task.status === "failed" ? "\u274c Failed" : "\u23ed Carried over", outcome.task, outcome.task.reason));
       return outcome.task;
     }
     const done = await deps.store.mark(task.id, { status: "done" });
@@ -82,7 +88,7 @@ export async function runTask(deps: CrewDeps, task: Task): Promise<Task> {
     const reason = `error: ${(error as Error).message}`;
     await say("supervisor", reason);
     const carried = await deps.store.mark(task.id, { status: "carried", reason });
-    await tell(`\u23ed Carried over: ${carried.repo}: ${carried.title}\n${reason}`);
+    await tell(problemLine("\u23ed Carried over", carried, reason));
     return carried;
   }
 }

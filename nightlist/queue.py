@@ -10,7 +10,7 @@ done and never repeats a side effect such as opening a PR.
 Writers take an exclusive lock on ``tasks.json.lock``, so the Telegram bot adding tasks and the night
 run marking them never overwrite each other.
 
-CLI: ``python -m nightlist.queue [--file F] add|list|get|next|mark|carry`` (all print JSON).
+CLI: ``python -m nightlist.queue [--file F] add|list|get|next|mark|carry|requeue`` (all print JSON).
 """
 
 from __future__ import annotations
@@ -163,6 +163,34 @@ class TaskQueue:
                 self.store.save(data)
         return carried
 
+    def requeue(self, ids: Sequence[str] | None = None) -> dict[str, list[Any]]:
+        """Put ``failed`` tasks back to ``queued`` (all of them when ``ids`` is None).
+
+        The failure ``reason`` is cleared; the checkpoint ``step``, branch, worktree and attempts are
+        kept, so the next run resumes where the task stopped (and its Tirion session, ``nl-<id>``,
+        is resumed). Tasks that are not failed, or unknown, come back under ``skipped``.
+        """
+        requeued: list[dict[str, Any]] = []
+        skipped: list[dict[str, Any]] = []
+        with self._locked():
+            data = self.store.load()
+            by_id = {t["id"]: t for t in data["tasks"]}
+            wanted = [t["id"] for t in data["tasks"] if t["status"] == "failed"] if ids is None else list(ids)
+            for task_id in dict.fromkeys(wanted):
+                task = by_id.get(task_id)
+                if task is None:
+                    skipped.append({"id": task_id, "status": None})
+                elif task["status"] != "failed":
+                    skipped.append({"id": task_id, "status": task["status"]})
+                else:
+                    task["status"] = "queued"
+                    task.pop("reason", None)
+                    task["updated_at"] = _now()
+                    requeued.append(dict(task))
+            if requeued:
+                self.store.save(data)
+        return {"requeued": requeued, "skipped": skipped}
+
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="nightlist.queue")
@@ -184,6 +212,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         mark.add_argument("--" + name.replace("_", "-"), dest=name, default=None)
     carry = sub.add_parser("carry")
     carry.add_argument("--reason", required=True)
+    requeue = sub.add_parser("requeue", help="put failed tasks back to queued (ids, or --all)")
+    requeue.add_argument("ids", nargs="*")
+    requeue.add_argument("--all", action="store_true")
     args = parser.parse_args(argv)
 
     queue = TaskQueue(args.file)
@@ -204,6 +235,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         elif args.command == "mark":
             extras = {name: getattr(args, name) for name in EXTRA_FIELDS}
             result = {"task": queue.mark(args.id, args.status, args.step, args.add_attempt, **extras)}
+        elif args.command == "requeue":
+            if bool(args.ids) == bool(args.all):
+                raise QueueError("requeue needs task ids or --all")
+            result = dict(queue.requeue(None if args.all else args.ids))
         else:
             result = {"carried": queue.carry(args.reason)}
     except (QueueError, KeyError, TypeError, json.JSONDecodeError) as exc:

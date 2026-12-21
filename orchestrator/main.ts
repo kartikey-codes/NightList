@@ -39,6 +39,7 @@ const USAGE = `usage: node orchestrator/main.ts <command>
 
 export function buildCrew(config: Config, env: NodeJS.ProcessEnv, io: Io): CrewDeps {
   const py = {
+    cwd: config.root,
     env: { DATA_DIR: config.dataDir, RUNS_DIR: config.runsDir },
     runsDir: config.runsDir,
     reposFile: config.reposFile,
@@ -50,7 +51,7 @@ export function buildCrew(config: Config, env: NodeJS.ProcessEnv, io: Io): CrewD
     store: new PyTaskStore(py),
     log,
     git: new PyGitOps(py),
-    builder: { runsDir: config.runsDir, timeoutSeconds: config.timeoutSeconds, sourceEnv: env },
+    builder: { runsDir: config.runsDir, root: config.root, timeoutSeconds: config.timeoutSeconds, sourceEnv: env },
     parse: (text) => parseList(text, py),
     notify: async (text) => {
       if (send) await send(text);
@@ -114,7 +115,7 @@ async function runBot(config: Config, crew: CrewDeps, io: Io): Promise<number> {
       now,
       start: config.nightStart,
       stop: config.nightStop,
-      memory: new PyNightMemory(join(config.dataDir, "state", "scheduler.json"), { env: { DATA_DIR: config.dataDir } }),
+      memory: new PyNightMemory(join(config.dataDir, "state", "scheduler.json"), { cwd: config.root, env: { DATA_DIR: config.dataDir } }),
       pending: async () => (await crew.store.list()).filter((task) => task.status !== "done" && task.status !== "failed").length,
       isRunning: () => state.running,
       launch: (deadline) => void launch(undefined, deadline),

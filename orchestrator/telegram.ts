@@ -18,6 +18,7 @@ export const HELP = [
   "- /queue shows the tasks and their status",
   "- /status shows what is running now",
   "- /run starts the night now (/run 2 runs only task 2 of /queue)",
+  "- /retry puts failed tasks back in the queue (/retry 2 for task 2, /retry all for every failed one)",
   "- /report shows the summary so far",
 ].join("\n");
 
@@ -107,6 +108,24 @@ export function createHandler(deps: HandlerDeps): (text: string) => Promise<stri
     return only ? `Starting task ${only} now.` : `Starting the night run now: ${waiting} task${waiting === 1 ? "" : "s"}.`;
   };
 
+  const retry = async (argument: string) => {
+    let ids: string[] | undefined;
+    if (argument && argument.toLowerCase() !== "all") {
+      const tasks = await crew.store.list();
+      const target = /^\d+$/.test(argument) ? tasks[Number(argument) - 1] : tasks.find((task) => task.id === argument);
+      if (!target) return `No task ${argument}. /queue lists them.`;
+      if (target.status !== "failed") return `Task ${target.id} is ${target.status}, not failed; nothing to retry.`;
+      ids = [target.id];
+    }
+    const { requeued } = await crew.store.requeue(ids);
+    if (!requeued.length) return "No failed tasks to retry.";
+    await crew.log.log("telegram", `requeued ${requeued.length} failed task(s): ${requeued.map((task) => task.id).join(" ")}`);
+    const lines = [`Requeued ${requeued.length} task${requeued.length === 1 ? "" : "s"} (they continue from their last step):`];
+    for (const task of requeued) lines.push(`- ${task.repo}: ${task.title} [${task.id}]`);
+    lines.push(night.state.running ? "A night run is in progress; they wait for the next run (/run)." : "Send /run to start now.");
+    return lines.join("\n");
+  };
+
   return async (raw: string): Promise<string> => {
     const text = raw.trim();
     if (/^tonight\s*:/i.test(text)) return queued(text);
@@ -118,6 +137,8 @@ export function createHandler(deps: HandlerDeps): (text: string) => Promise<stri
         return status();
       case "/run":
         return run(rest[0] ?? "");
+      case "/retry":
+        return retry(rest[0] ?? "");
       case "/report":
         return reporter(await crew.store.list(), now());
       default:

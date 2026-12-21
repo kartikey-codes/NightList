@@ -8,6 +8,7 @@ import type {
   NewTask,
   ParsedList,
   PrInfo,
+  RequeueResult,
   RunLog,
   Task,
   TaskStatus,
@@ -62,6 +63,12 @@ export class PyTaskStore implements TaskStore {
     flag("--summary", patch.summary);
     if (patch.addAttempt) args.push("--add-attempt");
     return (await runPy<{ task: Task }>("queue", args, this.options)).task;
+  }
+
+  async requeue(ids?: string[]): Promise<RequeueResult> {
+    const args = ids === undefined ? ["requeue", "--all"] : ["requeue", ...ids];
+    const out = await runPy<RequeueResult & Reply>("queue", args, this.options);
+    return { requeued: out.requeued, skipped: out.skipped };
   }
 
   async carry(reason: string): Promise<string[]> {

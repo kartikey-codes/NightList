@@ -1,8 +1,8 @@
-import { mkdtempSync } from "node:fs";
+import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { ConfigError, loadConfig, parseTime } from "../../orchestrator/config.ts";
+import { ConfigError, loadConfig, parseTime, repoRoot } from "../../orchestrator/config.ts";
 import { PyNightMemory, currentNightKey, dateKey, nextStop, schedulerTick, startScheduler } from "../../orchestrator/scheduler.ts";
 import type { NightMemory, SchedulerDeps } from "../../orchestrator/scheduler.ts";
 
@@ -102,19 +102,35 @@ describe("config", () => {
   const bot = { TELEGRAM_BOT_TOKEN: "tok", TELEGRAM_ALLOWED_USER_ID: "42" };
 
   it("has defaults and reads overrides", () => {
-    const defaults = loadConfig(bot, true);
+    const defaults = loadConfig(bot, true, "/nl");
     expect(defaults).toMatchObject({
+      root: "/nl",
       botToken: "tok",
       allowedUserId: "42",
       nightStart: { hours: 22, minutes: 0 },
       nightStop: { hours: 6, minutes: 0 },
       timeoutSeconds: 1200,
-      runsDir: "runs",
-      dataDir: "data",
-      reposFile: "repos.yaml",
+      runsDir: "/nl/runs",
+      dataDir: "/nl/data",
+      reposFile: "/nl/repos.yaml",
     });
-    const custom = loadConfig({ ...bot, NIGHT_START: "23:30", NIGHT_STOP_NEW_WORK: "5:15", TIRION_TASK_TIMEOUT_SECONDS: "60", RUNS_DIR: "r", DATA_DIR: "d", REPOS_FILE: "x.yaml" }, true);
-    expect(custom).toMatchObject({ nightStart: { hours: 23, minutes: 30 }, nightStop: { hours: 5, minutes: 15 }, timeoutSeconds: 60, runsDir: "r", dataDir: "d", reposFile: "x.yaml" });
+    const custom = loadConfig({ ...bot, NIGHT_START: "23:30", NIGHT_STOP_NEW_WORK: "5:15", TIRION_TASK_TIMEOUT_SECONDS: "60", RUNS_DIR: "r", DATA_DIR: "/abs/d", REPOS_FILE: "x.yaml" }, true, "/nl");
+    expect(custom).toMatchObject({ nightStart: { hours: 23, minutes: 30 }, nightStop: { hours: 5, minutes: 15 }, timeoutSeconds: 60, runsDir: "/nl/r", dataDir: "/abs/d", reposFile: "/nl/x.yaml" });
+  });
+
+  it("resolves paths against the repo root, not the process cwd", () => {
+    const config = loadConfig(bot, true);
+    expect(config.root).toBe(repoRoot);
+    expect(isAbsolute(config.runsDir) && isAbsolute(config.dataDir) && isAbsolute(config.reposFile)).toBe(true);
+    expect(config.runsDir).toBe(join(repoRoot, "runs"));
+    expect(existsSync(join(repoRoot, "nightlist"))).toBe(true);
+    const elsewhere = process.cwd();
+    try {
+      process.chdir(tmpdir());
+      expect(loadConfig(bot, true).runsDir).toBe(join(repoRoot, "runs"));
+    } finally {
+      process.chdir(elsewhere);
+    }
   });
 
   it("only needs Telegram for the bot", () => {

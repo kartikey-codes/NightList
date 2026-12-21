@@ -1,12 +1,20 @@
 // Settings for the orchestrator, read from the environment (.env is loaded into it by main.ts).
 // The Python side has its own typed loader (nightlist/config.py); these are the keys the TS layer needs.
 
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+/** The NightList repo root (the folder with `nightlist/` and `orchestrator/`), wherever the process was started. */
+export const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+
 export interface TimeOfDay {
   hours: number;
   minutes: number;
 }
 
 export interface Config {
+  /** Absolute path of the NightList repo; every relative path below is resolved against it. */
+  root: string;
   botToken: string;
   allowedUserId: string;
   nightStart: TimeOfDay;
@@ -34,8 +42,13 @@ export function parseTime(name: string, value: string): TimeOfDay {
   return { hours, minutes };
 }
 
-/** `needTelegram`: the bot cannot run without its token and the allowed user id. */
-export function loadConfig(env: NodeJS.ProcessEnv, needTelegram: boolean): Config {
+/**
+ * `needTelegram`: the bot cannot run without its token and the allowed user id.
+ * RUNS_DIR, DATA_DIR and REPOS_FILE come back absolute: relative values are taken from `root`
+ * (the NightList repo), never from the process cwd. Tirion runs with `--cd <worktree>`, so any
+ * relative path handed to it would be resolved inside the worktree.
+ */
+export function loadConfig(env: NodeJS.ProcessEnv, needTelegram: boolean, root: string = repoRoot): Config {
   const problems: string[] = [];
   const get = (key: string, fallback = "") => (env[key] ?? "").trim() || fallback;
   if (needTelegram) {
@@ -59,14 +72,16 @@ export function loadConfig(env: NodeJS.ProcessEnv, needTelegram: boolean): Confi
   const timeoutSeconds = Number(get("TIRION_TASK_TIMEOUT_SECONDS", "1200"));
   if (!Number.isInteger(timeoutSeconds) || timeoutSeconds < 1) problems.push("TIRION_TASK_TIMEOUT_SECONDS must be a positive whole number");
   if (problems.length) throw new ConfigError(problems);
+  const path = (key: string, fallback: string) => resolve(root, get(key, fallback));
   return {
+    root,
     botToken: get("TELEGRAM_BOT_TOKEN"),
     allowedUserId,
     nightStart,
     nightStop,
     timeoutSeconds,
-    runsDir: get("RUNS_DIR", "runs"),
-    dataDir: get("DATA_DIR", "data"),
-    reposFile: get("REPOS_FILE", "repos.yaml"),
+    runsDir: path("RUNS_DIR", "runs"),
+    dataDir: path("DATA_DIR", "data"),
+    reposFile: path("REPOS_FILE", "repos.yaml"),
   };
 }

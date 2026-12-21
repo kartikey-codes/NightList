@@ -64,6 +64,13 @@ export interface TaskStore {
   get(id: string): Promise<Task | null>;
   mark(id: string, patch: MarkPatch): Promise<Task>;
   carry(reason: string): Promise<string[]>;
+  /** Failed tasks back to queued (all failed tasks when `ids` is omitted); checkpoints are kept. */
+  requeue(ids?: string[]): Promise<RequeueResult>;
+}
+
+export interface RequeueResult {
+  requeued: Task[];
+  skipped: Array<{ id: string; status: TaskStatus | null }>;
 }
 
 /** The run log (nightlist/log.py). Logging never throws. */

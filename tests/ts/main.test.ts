@@ -71,7 +71,7 @@ describe("main", () => {
     expect(await main(["night"], s.env, { ...s.io, fetch: telegram.fetch })).toBe(0);
     const texts = telegram.texts();
     expect(texts[0]).toContain("Night run started: 1 task(s) waiting");
-    expect(texts.some((t) => t.startsWith("\u23ed Carried over: ghost: haunt\nerror:") && t.includes("unknown repo 'ghost'"))).toBe(true);
+    expect(texts.some((t) => t.startsWith("\u23ed Carried over: ghost: haunt \u2014 error:") && t.includes("unknown repo 'ghost'") && !t.includes("\n") && t.length < 250)).toBe(true);
     expect(texts.at(-1)).toContain("1 carried");
     expect((await s.store.get("gh05"))?.status).toBe("carried");
   });

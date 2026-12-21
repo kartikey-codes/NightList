@@ -6,7 +6,8 @@
 // `--session-id` + `--resume-existing` mean a killed build picks its Tirion session back up.
 import { execFile } from "node:child_process";
 import { mkdirSync, renameSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { repoRoot } from "./config.ts";
 import { parseJsonOutput } from "./py.ts";
 import type { CommitInfo, Task } from "./types.ts";
 
@@ -40,8 +41,10 @@ export interface BuildResult {
 }
 
 export interface BuilderDeps {
-  /** Folder for runs/tasks/<id>/ (task.md and tirion.json). */
+  /** Folder for runs/tasks/<id>/ (task.md and tirion.json). Relative paths are taken from `root`. */
   runsDir: string;
+  /** Base for relative paths. Defaults to the NightList repo root, never the process cwd. */
+  root?: string;
   timeoutSeconds: number;
   /** The tirion binary. Defaults to $TIRION_BIN, then `tirion`. */
   tirionBin?: string;
@@ -168,8 +171,11 @@ export function interpretTirion(run: ExecResult, resultPath: string): BuildResul
 }
 
 /** Write task.md, run Tirion (retrying exit 75), save runs/tasks/<id>/tirion.json. */
-export async function runTirion(task: Task, worktree: string, deps: BuilderDeps): Promise<BuildResult> {
-  const dir = taskDir(deps.runsDir, task.id);
+export async function runTirion(task: Task, worktreePath: string, deps: BuilderDeps): Promise<BuildResult> {
+  // Tirion runs with --cd <worktree>, so every path it is given must be absolute.
+  const root = deps.root ?? repoRoot;
+  const worktree = resolve(root, worktreePath);
+  const dir = taskDir(resolve(root, deps.runsDir), task.id);
   mkdirSync(dir, { recursive: true });
   const taskMd = join(dir, "task.md");
   const resultPath = join(dir, "tirion.json");
