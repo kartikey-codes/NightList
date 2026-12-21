@@ -1,0 +1,11 @@
+# Fork lane candidates and forks. Copy to forks.yaml to use (FORK_LANE=on in .env).
+#
+# candidates: repos you add by hand for the crew to consider forking, one upstream per line.
+# forks: maintained by the crew (nightlist/forks.py); do not edit forks: by hand.
+candidates:
+  - upstream: psf/requests
+    why: widely used, has open issues, good first target for small fixes
+  - upstream: pallets/click
+    why: active CLI library, OSI licensed
+
+forks: []
