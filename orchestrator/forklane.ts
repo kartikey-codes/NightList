@@ -18,7 +18,7 @@ export function forkLaneEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
 
 export function forkLaneMaxRepos(env: NodeJS.ProcessEnv = process.env): number {
   const raw = (env.FORK_LANE_MAX_REPOS ?? "").trim();
-  const value = raw ? parseInt(raw, 10) : 2;
+  const value = raw ? Number.parseInt(raw, 10) : 2;
   return Number.isFinite(value) && value > 0 ? value : 2;
 }
 

@@ -450,8 +450,8 @@ export async function forkSetupStep(deps: CrewDeps, start: Task): Promise<StepOu
     task = await checkpoint(deps, task, "gate_waiting", {});
   }
 
-  const pollSeconds = parseInt(process.env.SONAR_GATE_POLL_SECONDS ?? "", 10) || DEFAULT_GATE_POLL_SECONDS;
-  const waitSeconds = parseInt(process.env.SONAR_GATE_WAIT_SECONDS ?? "", 10) || DEFAULT_GATE_WAIT_SECONDS;
+  const pollSeconds = Number.parseInt(process.env.SONAR_GATE_POLL_SECONDS ?? "", 10) || DEFAULT_GATE_POLL_SECONDS;
+  const waitSeconds = Number.parseInt(process.env.SONAR_GATE_WAIT_SECONDS ?? "", 10) || DEFAULT_GATE_WAIT_SECONDS;
   const attemptsPerWait = Math.max(1, Math.floor(waitSeconds / pollSeconds));
   const sleep = deps.builder.sleep ?? ((ms: number) => new Promise<void>((res) => setTimeout(res, ms)));
 
