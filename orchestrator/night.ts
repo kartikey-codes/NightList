@@ -211,9 +211,10 @@ function crewTools(deps: CrewDeps, options: NightOptions, ctx: RunContext): Tool
               const { added } = await deps.store.add([pulled]);
               if (added.length) await deps.log.log("planner", `security lane: queued ${pulled.repo}: ${pulled.title}`);
               continue;
-            } else {
-              break;
             }
+            // Only a night with a stop time waits; a daytime /run or resume ends when the work does.
+            if (!options.shouldStop) break;
+            // Nothing to do right now: wait and look again (new Telegram tasks, new findings).
             const elapsedHours = Math.floor((now().getTime() - startedAt.getTime()) / 3_600_000);
             if (elapsedHours !== lastIdleHour) {
               lastIdleHour = elapsedHours;

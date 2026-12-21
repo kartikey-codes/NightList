@@ -127,6 +127,7 @@ describe("main", () => {
 
   it("the bot starts the night at NIGHT_START when work is queued", async () => {
     const s = setup(bot);
+    s.env.MIN_NIGHT_HOURS = "0"; // the clock is frozen, so do not wait for more work
     await s.store.add([ghost]);
     const telegram = fakeTelegram();
     let stop = () => {};

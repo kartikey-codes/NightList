@@ -122,3 +122,8 @@ repos:
     github: kartikey-codes/test-data
     path: ~/code/targets/test-data
     sonar_project_key: ""
+  # Fork of python-humanize/humanize. PRs are opened inside the fork only.
+  - name: humanize
+    github: kartikey-codes/humanize
+    path: ~/code/targets/humanize
+    sonar_project_key: "kartikey-codes_humanize"

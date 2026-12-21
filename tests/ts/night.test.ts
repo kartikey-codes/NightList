@@ -308,6 +308,40 @@ describe("guardrails wired into the night", () => {
     }
   });
 
+  it("waits when work runs out, picks up a task sent meanwhile, and ends at MIN_NIGHT_HOURS", async () => {
+    const crew = makeCrew();
+    await seed(crew, "aa11");
+    const start = Date.UTC(2026, 11, 21, 22, 0);
+    let clock = start;
+    let waits = 0;
+    await runNight(crew.deps, {
+      minNightHours: 6,
+      idleWaitMs: 600_000,
+      now: () => new Date(clock),
+      shouldStop: () => false,
+      pullSecurityWork: async () => null,
+      sleep: async (ms) => {
+        clock += ms;
+        waits += 1;
+        if (waits === 3) await seed(crew, "bb22");
+      },
+    });
+    expect((await crew.deps.store.list()).map((t) => t.status)).toEqual(["done", "done"]);
+    expect(clock - start).toBe(6 * 3_600_000);
+    expect(crew.logText()).toContain("idle, nothing left to do");
+  });
+
+  it("stops waiting at the stop time, and does not wait at all without one", async () => {
+    const start = Date.UTC(2026, 11, 21, 22, 0);
+    let clock = start;
+    const sleep = async (ms: number) => { clock += ms; };
+    const options = { minNightHours: 6, idleWaitMs: 600_000, now: () => new Date(clock), sleep };
+    await runNight(makeCrew().deps, options);
+    expect(clock).toBe(start);
+    await runNight(makeCrew().deps, { ...options, shouldStop: () => clock - start >= 3_600_000 });
+    expect(clock - start).toBe(3_600_000);
+  });
+
   it("runs a carried task once per night, not in a loop", async () => {
     const crew = makeCrew();
     await seed(crew, "aa11");
