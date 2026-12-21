@@ -1,0 +1,3 @@
+Your task is in /home/kartikey/nightlist-prompts/p6a.md; read it first. Another session already started on it and was stopped part way, so its edits are in the working tree (other unrelated work is in progress there too; leave that alone). Check `git diff` on the files this task touches, then finish exactly what that prompt asks, including its tests. Edit files directly with your edit tools; do not write helper patch scripts, temporary files or new test files at the repo root; tests go in tests/ts or tests/python next to the existing ones.
+
+Run `npm test` and `. .venv/bin/activate && pytest -q`, fix failures in what you touched, and end with a 5-line summary. Never run git commit, git stash, git reset, git checkout or git push. Do not read or print .env.

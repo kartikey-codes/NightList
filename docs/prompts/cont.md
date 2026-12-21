@@ -1,0 +1,1 @@
+The connection dropped mid-step. Continue the current step exactly where you stopped: check `git status` and the files you already wrote, finish what is missing (including tests), run the test commands from the step, fix failures, and end with the short summary. Do not redo finished work. Do not run git commit or git push.
