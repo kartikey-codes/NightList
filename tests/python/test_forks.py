@@ -160,6 +160,131 @@ def test_check_candidate_gh_failure_and_bad_json():
     assert result["ok"] is False and "invalid JSON" in result["reason"]
 
 
+# -- find candidates -----------------------------------------------------------------------
+
+def repo_item(**overrides):
+    data = {
+        "full_name": "me/app",
+        "stargazers_count": 10,
+        "size": 1000,
+        "pushed_at": "2026-12-01T00:00:00Z",
+        "license": {"spdx_id": "MIT"},
+    }
+    data.update(overrides)
+    return data
+
+
+def issue_item(number, title="bug report"):
+    return {"number": number, "title": title, "html_url": f"https://github.com/me/app/issues/{number}", "created_at": "2026-12-10T00:00:00Z"}
+
+
+def test_find_candidates_ranks_more_matching_issues_first():
+    repos = json.dumps(
+        {
+            "items": [
+                repo_item(full_name="a/small", stargazers_count=50),
+                repo_item(full_name="b/tiny", stargazers_count=5),
+            ]
+        }
+    )
+    issues_a = json.dumps({"items": [issue_item(1)]})
+    issues_b = json.dumps({"items": [issue_item(1), issue_item(2), issue_item(3)]})
+    runner = FakeRunner(
+        ("search/repositories", CmdResult(0, repos)),
+        ("search/issues|a/small", CmdResult(0, issues_a)),
+        ("search/issues|b/tiny", CmdResult(0, issues_b)),
+    )
+    result = forks.find_candidates(runner, now=NOW)
+    assert [c["repo"] for c in result] == ["b/tiny", "a/small"]
+    assert len(result[0]["issues"]) == 3
+    assert result[0]["issues"][0] == {
+        "number": 1,
+        "title": "bug report",
+        "url": "https://github.com/me/app/issues/1",
+        "created_at": "2026-12-10T00:00:00Z",
+    }
+
+
+def test_find_candidates_sorts_by_stars_when_issue_counts_tie():
+    repos = json.dumps(
+        {
+            "items": [
+                repo_item(full_name="a/low", stargazers_count=5),
+                repo_item(full_name="b/high", stargazers_count=50),
+            ]
+        }
+    )
+    issues = json.dumps({"items": [issue_item(1)]})
+    runner = FakeRunner(("search/repositories", CmdResult(0, repos)), ("search/issues", CmdResult(0, issues)))
+    result = forks.find_candidates(runner, now=NOW)
+    assert [c["repo"] for c in result] == ["b/high", "a/low"]
+
+
+def test_find_candidates_drops_repos_without_license_or_without_matching_issues():
+    repos = json.dumps(
+        {
+            "items": [
+                repo_item(full_name="a/no-license", license={"spdx_id": "NOASSERTION"}),
+                repo_item(full_name="b/no-license", license=None),
+                repo_item(full_name="c/no-issues"),
+            ]
+        }
+    )
+    runner = FakeRunner(("search/repositories", CmdResult(0, repos)), ("search/issues", CmdResult(0, json.dumps({"items": []}))))
+    result = forks.find_candidates(runner, now=NOW)
+    assert result == []
+    assert not runner.ran("search/issues|a/no-license") and not runner.ran("search/issues|b/no-license")
+
+
+def test_find_candidates_respects_max_issues_per_repo():
+    repos = json.dumps({"items": [repo_item(full_name="a/app")]})
+    issues = json.dumps({"items": [issue_item(n) for n in range(1, 6)]})
+    runner = FakeRunner(("search/repositories", CmdResult(0, repos)), ("search/issues", CmdResult(0, issues)))
+    result = forks.find_candidates(runner, now=NOW, max_issues_per_repo=2)
+    assert len(result[0]["issues"]) == 2
+
+
+def test_find_candidates_never_forks_or_writes():
+    repos = json.dumps({"items": [repo_item(full_name="a/app")]})
+    issues = json.dumps({"items": [issue_item(1)]})
+    runner = FakeRunner(("search/repositories", CmdResult(0, repos)), ("search/issues", CmdResult(0, issues)))
+    forks.find_candidates(runner, now=NOW)
+    for call in runner.calls:
+        assert call[:2] == ["gh", "api"]  # read-only: a GET through gh api, never gh repo fork
+        assert "-X" not in call and "-f" not in call  # no write verbs or fields
+
+
+def test_find_candidates_repo_search_failure_and_bad_json():
+    runner = FakeRunner(("search/repositories", CmdResult(1, "", "403 rate limited")))
+    with pytest.raises(forks.ForksError, match="rate limited"):
+        forks.find_candidates(runner, now=NOW)
+
+    runner = FakeRunner(("search/repositories", CmdResult(0, "not json")))
+    with pytest.raises(forks.ForksError, match="invalid JSON"):
+        forks.find_candidates(runner, now=NOW)
+
+
+def test_find_candidates_issue_search_failure_and_bad_json():
+    repos = json.dumps({"items": [repo_item(full_name="a/app")]})
+    runner = FakeRunner(("search/repositories", CmdResult(0, repos)), ("search/issues", CmdResult(1, "", "boom")))
+    with pytest.raises(forks.ForksError, match="boom"):
+        forks.find_candidates(runner, now=NOW)
+
+    runner = FakeRunner(("search/repositories", CmdResult(0, repos)), ("search/issues", CmdResult(0, "not json")))
+    with pytest.raises(forks.ForksError, match="invalid JSON"):
+        forks.find_candidates(runner, now=NOW)
+
+
+def test_cli_find(capsys):
+    repos = json.dumps({"items": [repo_item(full_name="a/app")]})
+    issues = json.dumps({"items": [issue_item(1)]})
+    runner = FakeRunner(("search/repositories", CmdResult(0, repos)), ("search/issues", CmdResult(0, issues)))
+    assert forks.main(["find", "--max-repos", "3", "--max-issues", "1"], runner=runner) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["ok"] is True
+    assert out["candidates"][0]["repo"] == "a/app"
+
+
 # -- fork lane switch -----------------------------------------------------------------------
 
 def test_fork_lane_enabled():

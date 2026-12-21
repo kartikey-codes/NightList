@@ -18,8 +18,12 @@ runner (reusing :mod:`nightlist.github`'s ``Runner``) so tests need no network. 
 idempotent: each step is checkpointed in ``data/state/forks.json`` (a :class:`JsonStore`) so a
 restart resumes instead of repeating work.
 
-CLI: ``python -m nightlist.forks [--file forks.yaml] check --upstream owner/name``
-or ``setup --upstream owner/name``.
+CLI: ``python -m nightlist.forks [--file forks.yaml] check --upstream owner/name``,
+``setup --upstream owner/name`` or ``find [--max-repos N] [--max-issues N]``.
+
+``find`` is read-only: it searches GitHub (``gh api search/...``) for small, active repos with
+open ``bug`` issues that have no linked pull request yet, best ones first. It never forks a
+repo, writes ``forks.yaml``, or posts anything.
 """
 
 from __future__ import annotations
@@ -32,10 +36,10 @@ import sys
 import urllib.error
 import urllib.request
 from dataclasses import asdict, dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 from nightlist.github import CmdResult, Runner, make_runner
 from nightlist.sonar import BASE_URL as SONAR_BASE_URL
@@ -262,6 +266,81 @@ def check_candidate(
     return {"ok": True, "upstream": upstream, "name": data.get("name") or upstream.rsplit("/", 1)[-1], "size_kb": size_kb}
 
 
+def _unlinked_bug_issues(run: Runner, full_name: str, limit: int) -> list[dict[str, Any]]:
+    """Open ``bug``-labelled issues of ``full_name`` with no linked pull request, via GitHub search."""
+    query = f"repo:{full_name} type:issue state:open label:bug -linked:pr"
+    result = run(["gh", "api", f"search/issues?q={quote(query)}&per_page={limit}"], None)
+    if result.code != 0:
+        raise ForksError(f"gh api search/issues for {full_name} failed: {result.err or result.out}")
+    try:
+        data = json.loads(result.out)
+    except json.JSONDecodeError as exc:
+        raise ForksError(f"gh api search/issues for {full_name} returned invalid JSON") from exc
+    return [
+        {
+            "number": item.get("number"),
+            "title": item.get("title", ""),
+            "url": item.get("html_url", ""),
+            "created_at": item.get("created_at", ""),
+        }
+        for item in data.get("items", [])[:limit]
+    ]
+
+
+def find_candidates(
+    runner: Runner | None = None,
+    now: datetime | None = None,
+    max_repos: int = 10,
+    max_issues_per_repo: int = 5,
+) -> list[dict[str, Any]]:
+    """Search GitHub (read-only) for small, active repos with open ``bug`` issues that have no
+    linked pull request yet.
+
+    Uses the same size/staleness/license rules as :func:`check_candidate`, via ``gh api
+    search/repositories`` and, for each matching repo, ``gh api search/issues``. A repo with no
+    such issues is dropped. Results are sorted best first: more matching issues, then more
+    stars, then the repo name. Never forks, writes ``forks.yaml``, or posts anything.
+    """
+    run = runner or make_runner(os.environ.get("GITHUB_TOKEN"))
+    now = now or datetime.now(timezone.utc)
+    cutoff = (now - timedelta(days=STALE_DAYS)).strftime("%Y-%m-%d")
+    repo_query = f"is:public archived:false fork:false size:<{MAX_SIZE_KB} pushed:>={cutoff}"
+    result = run(
+        ["gh", "api", f"search/repositories?q={quote(repo_query)}&sort=stars&order=desc&per_page={max_repos}"],
+        None,
+    )
+    if result.code != 0:
+        raise ForksError(f"gh api search/repositories failed: {result.err or result.out}")
+    try:
+        data = json.loads(result.out)
+    except json.JSONDecodeError as exc:
+        raise ForksError("gh api search/repositories returned invalid JSON") from exc
+
+    candidates: list[dict[str, Any]] = []
+    for item in data.get("items", [])[:max_repos]:
+        full_name = item.get("full_name")
+        if not full_name:
+            continue
+        license_info = item.get("license") or {}
+        spdx = license_info.get("spdx_id")
+        if not spdx or spdx == "NOASSERTION":
+            continue
+        issues = _unlinked_bug_issues(run, full_name, max_issues_per_repo)
+        if not issues:
+            continue
+        candidates.append(
+            {
+                "repo": full_name,
+                "stars": item.get("stargazers_count", 0) or 0,
+                "size_kb": item.get("size", 0) or 0,
+                "pushed_at": item.get("pushed_at", ""),
+                "issues": issues,
+            }
+        )
+    candidates.sort(key=lambda c: (-len(c["issues"]), -c["stars"], c["repo"]))
+    return candidates
+
+
 PostClient = Callable[[str, Mapping[str, str], Mapping[str, str]], HttpResponse]
 
 
@@ -423,12 +502,27 @@ def main(argv: Sequence[str] | None = None, setup: ForkSetup | None = None, runn
 
     sub.add_parser("candidates", help="list forks.yaml candidates not yet forked")
 
+    find_cmd = sub.add_parser(
+        "find", help="search GitHub for small active repos with open bug issues that have no linked PR"
+    )
+    find_cmd.add_argument("--max-repos", type=int, default=10)
+    find_cmd.add_argument("--max-issues", type=int, default=5)
+
     args = parser.parse_args(argv)
 
     if args.command == "check":
         result = check_candidate(args.upstream, runner)
         print(json.dumps({"ok": result["ok"], **{k: v for k, v in result.items() if k != "ok"}}))
         return 0 if result["ok"] else 1
+
+    if args.command == "find":
+        try:
+            found = find_candidates(runner, max_repos=args.max_repos, max_issues_per_repo=args.max_issues)
+        except ForksError as exc:
+            print(json.dumps({"ok": False, "error": str(exc)}))
+            return 1
+        print(json.dumps({"ok": True, "candidates": found}))
+        return 0
 
     if args.command == "candidates":
         try:
