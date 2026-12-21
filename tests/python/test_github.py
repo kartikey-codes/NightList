@@ -167,6 +167,24 @@ def test_publish_pushes_then_opens_pr(tmp_path):
     assert next(i for i, c in enumerate(order) if " push " in c) < next(i for i, c in enumerate(order) if "pr create" in c)
 
 
+def test_merge_branch_calls_merges_api(tmp_path):
+    gh, fake = make(
+        tmp_path,
+        ("symbolic-ref", CmdResult(0, "origin/main")),
+        ("api|merges", CmdResult(0, json.dumps({"sha": "abc123"}))),
+    )
+    out = gh.merge_branch(REPO, "nightlist/sonar-setup", "nightlist: sonar setup")
+    assert out == {"merged": True, "sha": "abc123", "base": "main"}
+    call = fake.ran("api", "merges")[0]
+    assert "base=main" in call and "head=nightlist/sonar-setup" in call
+
+
+def test_merge_branch_refuses_non_nightlist_branch(tmp_path):
+    gh, _ = make(tmp_path)
+    with pytest.raises(GitHubError, match="refusing to merge"):
+        gh.merge_branch(REPO, "main", "t")
+
+
 def test_real_runner_runs_and_reports_errors(tmp_path):
     run = github.make_runner("tok")
     assert run(["python3", "-c", "print('hi')"], tmp_path) == CmdResult(0, "hi", "")
@@ -190,6 +208,7 @@ def test_cli(tmp_path, capsys):
         ("rev-list", CmdResult(0, "2")),
         ("pr list", CmdResult(0, "[]")),
         ("pr create", CmdResult(0, "https://github.com/me/app/pull/3")),
+        ("api|merges", CmdResult(0, json.dumps({"sha": "abc"}))),
     )
     cases = [
         (["ensure-clone", "--repo", "APP"], "path"),
@@ -198,6 +217,7 @@ def test_cli(tmp_path, capsys):
         (["push", "--worktree", str(tmp_path), "--branch", "nightlist/t"], "pushed"),
         (["pr", "--repo", "app", "--task", "t", "--title", "T"], "url"),
         (["publish", "--repo", "app", "--task", "t", "--title", "T", "--body", "B"], "number"),
+        (["merge", "--repo", "app", "--branch", "nightlist/sonar-setup", "--title", "T"], "sha"),
     ]
     for argv, key in cases:
         assert github.main([*base, *argv], gh) == 0, argv

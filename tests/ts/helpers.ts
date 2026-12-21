@@ -88,6 +88,7 @@ export interface FakeGit extends GitOps {
   ahead: number;
   failPublish?: string;
   readyCalls: Array<{ repo: string; prNumber: string | number }>;
+  merged: string[];
 }
 
 export function makeGit(root: string): FakeGit {
@@ -97,6 +98,7 @@ export function makeGit(root: string): FakeGit {
     published: [],
     ahead: 1,
     readyCalls: [],
+    merged: [],
     async createWorktree(repo: string, taskId: string): Promise<WorktreeInfo> {
       const worktree = join(root, "worktrees", taskId);
       mkdirSync(worktree, { recursive: true });
@@ -129,6 +131,10 @@ export function makeGit(root: string): FakeGit {
     async markReady(repo: string, prNumber: string | number): Promise<void> {
       git.readyCalls.push({ repo, prNumber });
     },
+    async mergeBranch(repo: string, branch: string): Promise<{ merged: boolean; sha: string; base: string }> {
+      git.merged.push(`${repo}:${branch}`);
+      return { merged: true, sha: "deadbeef", base: "main" };
+    },
   };
   return git;
 }
@@ -143,6 +149,8 @@ export interface FakeSonar extends SonarOps {
   issues: SonarIssue[];
   backlogItems: SonarIssue[];
   backlogCalls: Array<{ project: string; limit: number }>;
+  analysisSeen: boolean;
+  hasAnalysisCalls: string[];
 }
 
 export function makeFakeSonar(
@@ -156,6 +164,8 @@ export function makeFakeSonar(
     issues,
     backlogItems,
     backlogCalls: [],
+    analysisSeen: true,
+    hasAnalysisCalls: [],
     async gate(project, pr) {
       sonar.gateCalls.push({ project, pr });
       const index = Math.min(sonar.gateCalls.length - 1, sonar.gateStatuses.length - 1);
@@ -168,6 +178,10 @@ export function makeFakeSonar(
     async backlog(project, limit) {
       sonar.backlogCalls.push({ project, limit });
       return sonar.backlogItems.slice(0, limit);
+    },
+    async hasAnalysis(project) {
+      sonar.hasAnalysisCalls.push(project);
+      return sonar.analysisSeen;
     },
   };
   return sonar;

@@ -126,17 +126,25 @@ export function loadSecurityLaneRepos(reposFile: string): SecurityLaneRepo[] {
     }));
 }
 
-/** `{repo name: sonar_project_key}` for every `repos:` entry in repos.yaml that has one. */
-export function loadSonarProjectKeys(reposFile: string): Record<string, string> {
+/** Repo names forks.yaml's `forks:` lists (next to `reposFile`, if it exists): used by the
+ * workflow-file guardrail to tell a fork from an ordinary (possibly upstream) repo. */
+export function loadForkRepoNames(reposFile: string): string[] {
+  const forksFile = join(dirname(reposFile), "forks.yaml");
+  if (!existsSync(forksFile)) return [];
+  return parseSectionNames(readFileSync(forksFile, "utf8"), "forks");
+}
+
+/** `{repo name: sonar_project_key}` for every entry with one, in the given file's top-level `section:`. */
+function sonarProjectKeysFrom(file: string, section: string): Record<string, string> {
   const keys: Record<string, string> = {};
-  if (!existsSync(reposFile)) return keys;
+  if (!existsSync(file)) return keys;
   let inSection = false;
   let currentName: string | null = null;
-  for (const raw of readFileSync(reposFile, "utf8").split("\n")) {
+  for (const raw of readFileSync(file, "utf8").split("\n")) {
     const line = raw.replace(/\s+$/, "");
     const stripped = line.trim();
     if (!stripped || stripped.startsWith("#")) continue;
-    if (!/^\s/.test(line) && stripped === "repos:") {
+    if (!/^\s/.test(line) && stripped === `${section}:`) {
       inSection = true;
       continue;
     }
@@ -159,6 +167,13 @@ export function loadSonarProjectKeys(reposFile: string): Record<string, string> 
     if (keyed && currentName) keys[currentName] = unquote(keyed[1]);
   }
   return keys;
+}
+
+/** `{repo name: sonar_project_key}` for every `repos:` entry in repos.yaml, plus every fork in
+ * forks.yaml next to it, that has one. */
+export function loadSonarProjectKeys(reposFile: string): Record<string, string> {
+  const forksFile = join(dirname(reposFile), "forks.yaml");
+  return { ...sonarProjectKeysFrom(reposFile, "repos"), ...sonarProjectKeysFrom(forksFile, "forks") };
 }
 
 export class ConfigError extends Error {

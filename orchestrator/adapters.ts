@@ -1,8 +1,12 @@
 // Implementations of the interfaces in types.ts that call the Python CLIs through runPy.
-import { runPy } from "./py.ts";
+import { PyExitError, runPy } from "./py.ts";
 import type { PyOptions } from "./py.ts";
 import type {
   CommitInfo,
+  ForkCandidate,
+  ForkCheckResult,
+  ForksOps,
+  ForkSetupResult,
   GitOps,
   LogEvent,
   MarkPatch,
@@ -154,6 +158,11 @@ export class PyGitOps implements GitOps {
     const args = ["--repos", this.reposFile, "ready", "--repo", repo, "--pr", String(prNumber)];
     await runPy("github", args, this.options);
   }
+
+  async mergeBranch(repo: string, branch: string, title: string): Promise<{ merged: boolean; sha: string; base: string }> {
+    const args = ["--repos", this.reposFile, "merge", "--repo", repo, "--branch", branch, "--title", title];
+    return runPy("github", args, this.options);
+  }
 }
 
 /** SonarQube Cloud queries, run through `python -m nightlist.sonar` (nightlist/sonar.py). */
@@ -191,6 +200,62 @@ export class PySonarOps implements SonarOps {
     );
     if (out.ok === false) throw new Error(out.error ?? "sonar backlog failed");
     return out.issues ?? [];
+  }
+
+  async hasAnalysis(project: string): Promise<boolean> {
+    const out = await runPy<{ ok: boolean; analyzed?: boolean; error?: string }>(
+      "sonar",
+      ["has-analysis", "--project", project],
+      this.options,
+    );
+    if (out.ok === false) throw new Error(out.error ?? "sonar has-analysis failed");
+    return out.analyzed ?? false;
+  }
+}
+
+/** The fork lane's candidate checks and setup, run through `python -m nightlist.forks` (nightlist/forks.py). */
+export class PyForksOps implements ForksOps {
+  private readonly options: PyOptions;
+  private readonly file: string;
+  constructor(options: PyAdapterOptions = {}, file = "forks.yaml") {
+    this.options = options;
+    this.file = file;
+  }
+
+  async candidates(): Promise<ForkCandidate[]> {
+    const out = await runPy<{ ok: boolean; candidates?: ForkCandidate[]; error?: string }>(
+      "forks",
+      ["--file", this.file, "candidates"],
+      this.options,
+    );
+    if (out.ok === false) throw new Error(out.error ?? "forks candidates failed");
+    return out.candidates ?? [];
+  }
+
+  async check(upstream: string): Promise<ForkCheckResult> {
+    try {
+      return await runPy("forks", ["--file", this.file, "check", "--upstream", upstream], this.options);
+    } catch (error) {
+      if (error instanceof PyExitError && error.output) return error.output as ForkCheckResult;
+      throw error;
+    }
+  }
+
+  async setup(upstream: string): Promise<ForkSetupResult> {
+    try {
+      const out = await runPy<{ ok: boolean; name?: string; github?: string; sonar_project_key?: string; error?: string }>(
+        "forks",
+        ["--file", this.file, "setup", "--upstream", upstream],
+        this.options,
+      );
+      return { ok: out.ok, name: out.name, github: out.github, sonarProjectKey: out.sonar_project_key, error: out.error };
+    } catch (error) {
+      if (error instanceof PyExitError && error.output && typeof error.output === "object") {
+        const out = error.output as { ok: boolean; error?: string };
+        return { ok: out.ok, error: out.error };
+      }
+      throw error;
+    }
   }
 }
 

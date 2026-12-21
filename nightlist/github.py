@@ -217,6 +217,23 @@ class GitHub:
         self._ok(["gh", "pr", "ready", str(pr_number), "--repo", repo.github])
         return {"ready": str(pr_number)}
 
+    def merge_branch(self, repo: Repo, branch: str, title: str) -> dict[str, object]:
+        """Merge ``branch`` straight into the default branch, no PR, via the GitHub merges API.
+
+        For the fork lane's one-off sonar-setup commit only (see ``nightlist.forks``): the branch
+        must already be pushed (:meth:`push_branch`). Never used on an upstream repo.
+        """
+        if not branch.startswith(BRANCH_PREFIX):
+            raise GitHubError(f"refusing to merge {branch!r}: the crew only merges {BRANCH_PREFIX}* branches")
+        clone = self.repo_path(repo)
+        base = self.default_branch(repo, clone)
+        out = self._ok(
+            ["gh", "api", f"repos/{repo.github}/merges", "-f", f"base={base}", "-f", f"head={branch}",
+             "-f", f"commit_message={title}"]
+        )
+        data = json.loads(out or "{}")
+        return {"merged": True, "sha": data.get("sha", ""), "base": base}
+
 
 def _repo(args: argparse.Namespace) -> Repo:
     repo = find_repo(load_repos(args.repos), args.repo)
@@ -247,6 +264,10 @@ def main(argv: Sequence[str] | None = None, github: GitHub | None = None) -> int
     push = sub.add_parser("push")
     push.add_argument("--worktree", required=True)
     push.add_argument("--branch", required=True)
+    merge = sub.add_parser("merge", help="merge a pushed branch straight into the default branch (no PR)")
+    merge.add_argument("--repo", required=True)
+    merge.add_argument("--branch", required=True)
+    merge.add_argument("--title", required=True)
     changed = sub.add_parser("changed-files")
     changed.add_argument("--worktree", required=True)
     diffstat = sub.add_parser("diff-stat")
@@ -268,6 +289,8 @@ def main(argv: Sequence[str] | None = None, github: GitHub | None = None) -> int
         elif args.command == "push":
             gh.push_branch(Path(args.worktree), args.branch)
             result = {"pushed": args.branch}
+        elif args.command == "merge":
+            result = gh.merge_branch(_repo(args), args.branch, args.title)
         elif args.command == "changed-files":
             result = {"files": gh.changed_files(Path(args.worktree))}
         elif args.command == "diff-stat":

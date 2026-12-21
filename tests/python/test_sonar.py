@@ -65,6 +65,21 @@ def test_gate_raises_on_other_errors():
         pass
 
 
+def test_has_analysis_true_once_the_project_analysed():
+    client = FakeClient(("project_analyses/search", HttpResponse(200, body({"analyses": [{"date": "2026-12-21"}]}))))
+    assert Sonar("token", client=client).has_analysis(PROJECT) is True
+
+
+def test_has_analysis_false_before_the_first_scan():
+    client = FakeClient(("project_analyses/search", HttpResponse(200, body({"analyses": []}))))
+    assert Sonar("token", client=client).has_analysis(PROJECT) is False
+
+
+def test_has_analysis_false_on_error_status():
+    client = FakeClient(("project_analyses/search", HttpResponse(404, "")))
+    assert Sonar("token", client=client).has_analysis(PROJECT) is False
+
+
 def test_pr_issues_combines_issues_and_hotspots():
     client = FakeClient(
         (
@@ -190,3 +205,11 @@ def test_main_backlog_prints_issues(monkeypatch, capsys):
     code = sonar.main(["backlog", "--project", PROJECT, "--limit", "5"], client=client)
     assert code == 0
     assert json.loads(capsys.readouterr().out) == {"ok": True, "issues": []}
+
+
+def test_main_has_analysis_prints_json(monkeypatch, capsys):
+    monkeypatch.setenv("SONAR_TOKEN", "t")
+    client = FakeClient(("project_analyses/search", HttpResponse(200, body({"analyses": [{}]}))))
+    code = sonar.main(["has-analysis", "--project", PROJECT], client=client)
+    assert code == 0
+    assert json.loads(capsys.readouterr().out) == {"ok": True, "analyzed": True}

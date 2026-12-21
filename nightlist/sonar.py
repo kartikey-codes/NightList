@@ -154,6 +154,13 @@ class Sonar:
         items += [_format_hotspot(hotspot, project) for hotspot in hotspots_data.get("hotspots", [])]
         return items
 
+    def has_analysis(self, project: str) -> bool:
+        """True once the project has at least one analysis (the fork lane's first-scan wait)."""
+        status, data = self._get("/api/project_analyses/search", {"project": project, "ps": 1})
+        if status != 200:
+            return False
+        return bool(data.get("analyses"))
+
     def backlog(self, project: str, limit: int = 20) -> list[dict[str, Any]]:
         """Open VULNERABILITY issues and TO_REVIEW hotspots on the main branch, most severe first."""
         _, issues_data = self._get(
@@ -186,6 +193,9 @@ def main(argv: Sequence[str] | None = None, client: Client | None = None) -> int
     backlog.add_argument("--project", required=True)
     backlog.add_argument("--limit", type=int, default=20)
 
+    has_analysis = sub.add_parser("has-analysis", help="whether the project has at least one analysis yet")
+    has_analysis.add_argument("--project", required=True)
+
     args = parser.parse_args(argv)
 
     token = os.environ.get("SONAR_TOKEN", "").strip()
@@ -199,6 +209,8 @@ def main(argv: Sequence[str] | None = None, client: Client | None = None) -> int
             result: dict[str, Any] = sonar.gate(args.project, args.pr)
         elif args.command == "pr-issues":
             result = {"issues": sonar.pr_issues(args.project, args.pr)}
+        elif args.command == "has-analysis":
+            result = {"analyzed": sonar.has_analysis(args.project)}
         else:
             result = {"issues": sonar.backlog(args.project, args.limit)}
     except SonarError as exc:

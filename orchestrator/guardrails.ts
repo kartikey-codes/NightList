@@ -20,6 +20,25 @@ export function protectedPaths(paths: readonly string[]): string[] {
   return paths.filter(isProtectedPath);
 }
 
+/** `task.source` for the fork lane's one-off sonar-setup task (section B.5 of the fork-lane brief). */
+export const FORK_SONAR_SETUP_SOURCE = "fork-sonar-setup";
+
+const WORKFLOW_PATH = /(^|\/)\.github\/workflows\/[^/]+\.ya?ml$/i;
+
+export function isWorkflowPath(path: string): boolean {
+  return WORKFLOW_PATH.test(path);
+}
+
+/**
+ * A workflow file may only be added or changed by the fork lane's one-off sonar-setup task
+ * (`FORK_SONAR_SETUP_SOURCE`), and only on a fork: that is the one place a workflow referencing
+ * `secrets.SONAR_TOKEN` may be committed. Every other task's workflow changes are reverted, like a
+ * protected path, so a Tirion-written workflow can never leak a secret to an untrusted PR context.
+ */
+export function isWorkflowChangeAllowed(source: string | undefined, isFork: boolean): boolean {
+  return isFork && source === FORK_SONAR_SETUP_SOURCE;
+}
+
 export interface SecretsScanResult {
   /** False when `tirion secrets scan` could not be run at all. */
   available: boolean;
@@ -69,5 +88,6 @@ export const GUARDRAILS = [
   { name: "Secrets scan", description: "Blocks PR creation if 'tirion secrets scan' finds secrets in the worktree." },
   { name: "Circuit breaker", description: "Stops accepting new tasks after a streak of consecutive failures (default 3)." },
   { name: "Repo allow-list", description: "Refuses tasks for repos not listed in repos.yaml or forks.yaml." },
-  { name: "Nightly usage cap", description: "Falls back or refuses tasks after a set number of Tirion process launches per night (default 40)." }
+  { name: "Nightly usage cap", description: "Falls back or refuses tasks after a set number of Tirion process launches per night (default 40)." },
+  { name: "Workflow files", description: "Reverts any .github/workflows/*.yml change except the fork lane's one-off sonar-setup task, and only on a fork." },
 ];

@@ -15,8 +15,9 @@ import {
   tool,
   toolStep,
 } from "@future-agi/omega-core";
-import { Crash, builderStep, gatekeeperStep, oneLine, planner, reporter } from "./agents.ts";
+import { Crash, builderStep, forkSetupStep, gatekeeperStep, oneLine, planner, reporter } from "./agents.ts";
 import type { CrewDeps } from "./agents.ts";
+import { FORK_SONAR_SETUP_SOURCE } from "./guardrails.ts";
 import { IN_FLIGHT } from "./types.ts";
 import type { NewTask, Task } from "./types.ts";
 
@@ -82,8 +83,9 @@ export async function runTask(deps: CrewDeps, task: Task): Promise<Task> {
   };
   try {
     if (task.status === "done" && task.step === "pr_opened") return task;
+    const publish = task.source === FORK_SONAR_SETUP_SOURCE ? forkSetupStep : gatekeeperStep;
     let outcome = task.step === "pr_opened" ? { ok: true, task } : await builderStep(deps, task);
-    if (outcome.ok) outcome = await gatekeeperStep(deps, outcome.task);
+    if (outcome.ok) outcome = await publish(deps, outcome.task);
     if (!outcome.ok) {
       await say("supervisor", `${outcome.task.status}: ${outcome.task.reason ?? ""}`);
       await tell(problemLine(outcome.task.status === "failed" ? "\u274c Failed" : "\u23ed Carried over", outcome.task, outcome.task.reason));

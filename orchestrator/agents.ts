@@ -7,7 +7,7 @@ import { agent, tool } from "@future-agi/omega-core";
 import type { ModelProvider } from "@future-agi/omega-core";
 import { commitBuild, defaultExec, minimalEnv, runSonarFix, runTirion } from "./builder.ts";
 import type { BuilderDeps } from "./builder.ts";
-import { isProtectedPath, runSecretsScan } from "./guardrails.ts";
+import { FORK_SONAR_SETUP_SOURCE, isProtectedPath, isWorkflowChangeAllowed, isWorkflowPath, runSecretsScan } from "./guardrails.ts";
 import { getOmegaModel, isLlmAvailable, runLlmAgent } from "./llm.ts";
 import { runPy } from "./py.ts";
 import type { PyOptions } from "./py.ts";
@@ -83,6 +83,12 @@ export function makeSecurityTask(repo: string, finding: SonarIssue): NewTask {
   };
 }
 
+/** Turn one SonarQube backlog finding on a fork into a fork-lane task (section B.6 of the fork-lane
+ * brief); otherwise identical to `makeSecurityTask`, so dedup, PR, and gate flow work the same way. */
+export function makeForkTask(repo: string, finding: SonarIssue): NewTask {
+  return { ...makeSecurityTask(repo, finding), lane: "fork" };
+}
+
 export interface PendingClarification {
   rawText: string;
   question: string;
@@ -136,6 +142,8 @@ export interface CrewDeps {
   builder: BuilderDeps;
   /** Repo names the night crew is allowed to touch (repos.yaml plus forks.yaml). */
   allowedRepos: string[] | (() => string[]);
+  /** Repo names forks.yaml lists: a fork, never an upstream repo. Used by the workflow-file guardrail. */
+  forkRepos?: string[] | (() => string[]);
   /** SonarQube Cloud queries (nightlist/sonar.py), used by the Gatekeeper. */
   sonar: SonarOps;
   /** `{repo name: sonar_project_key}` from repos.yaml; a repo missing here has no SonarQube project. */
@@ -324,7 +332,9 @@ export async function builderStep(deps: CrewDeps, start: Task): Promise<StepOutc
 
   if (!stepReached(task.step, "built")) {
     const changed = await deps.git.changedFiles(worktree);
-    const blocked = changed.filter(isProtectedPath);
+    const forkRepos = typeof deps.forkRepos === "function" ? deps.forkRepos() : (deps.forkRepos ?? []);
+    const workflowAllowed = isWorkflowChangeAllowed(task.source, isRepoAllowed(task.repo, forkRepos));
+    const blocked = changed.filter((path) => isProtectedPath(path) || (isWorkflowPath(path) && !workflowAllowed));
     for (const path of blocked) {
       await deps.git.revertFile(worktree, path);
       await say(`guardrail: reverted protected file ${path}`);
@@ -402,6 +412,68 @@ export async function gatekeeperStep(deps: CrewDeps, start: Task): Promise<StepO
     await deps.log.log("gatekeeper", `PR already opened: ${task.pr_url ?? "?"}`, task.id);
   }
   return gateWaitStep(deps, task);
+}
+
+/**
+ * The fork lane's one-off sonar-setup task (section B.5-6 of the fork-lane brief): push+merge the
+ * branch straight into the fork's default branch (never a PR, never upstream), then wait up to
+ * SONAR_GATE_WAIT_SECONDS (default 15 min) for the first SonarQube analysis and queue its top 3
+ * findings as fork-lane tasks, which go through the normal `builderStep`/`gatekeeperStep` flow.
+ */
+export async function forkSetupStep(deps: CrewDeps, start: Task): Promise<StepOutcome> {
+  let task = start;
+  if (!stepReached(task.step, "pr_opened")) {
+    if (!task.worktree || !task.branch) {
+      task = await deps.store.mark(task.id, { status: "failed", reason: "nothing to merge: the task has no worktree" });
+      return { ok: false, task };
+    }
+    const merge = await deps.git.mergeBranch(task.repo, task.branch, `nightlist: ${task.title}`);
+    await deps.log.log("gatekeeper", `merged ${task.branch} straight into ${merge.base} (fork lane sonar setup): ${merge.sha || "?"}`, task.id);
+    task = await checkpoint(deps, task, "pr_opened", {
+      status: "pr_opened",
+      prUrl: merge.sha ? `https://github.com/${task.repo}/commit/${merge.sha}` : "",
+      prNumber: 0,
+      branch: task.branch,
+    });
+  } else {
+    await deps.log.log("gatekeeper", `already merged: ${task.pr_url ?? "?"}`, task.id);
+  }
+
+  const projectKey = deps.sonarProjectKeys[task.repo] ?? "";
+  if (!projectKey) {
+    task = await deps.store.mark(task.id, { status: "done", gate: "no SonarQube project" });
+    await deps.log.log("gatekeeper", "no SonarQube project", task.id);
+    return { ok: true, task };
+  }
+
+  if (!stepReached(task.step, "gate_waiting")) {
+    task = await checkpoint(deps, task, "gate_waiting", {});
+  }
+
+  const pollSeconds = parseInt(process.env.SONAR_GATE_POLL_SECONDS ?? "", 10) || DEFAULT_GATE_POLL_SECONDS;
+  const waitSeconds = parseInt(process.env.SONAR_GATE_WAIT_SECONDS ?? "", 10) || DEFAULT_GATE_WAIT_SECONDS;
+  const attemptsPerWait = Math.max(1, Math.floor(waitSeconds / pollSeconds));
+  const sleep = deps.builder.sleep ?? ((ms: number) => new Promise<void>((res) => setTimeout(res, ms)));
+
+  let seen = false;
+  for (let attempt = 0; attempt < attemptsPerWait; attempt++) {
+    seen = await deps.sonar.hasAnalysis(projectKey);
+    if (seen) break;
+    await sleep(pollSeconds * 1000);
+  }
+
+  if (!seen) {
+    task = await deps.store.mark(task.id, { status: "done", gate: "first analysis not seen in time" });
+    await deps.log.log("gatekeeper", "fork lane: first analysis not seen in time", task.id);
+    return { ok: true, task };
+  }
+
+  const findings = await deps.sonar.backlog(projectKey, 3);
+  const newTasks = findings.map((finding) => makeForkTask(task.repo, finding));
+  const { added } = newTasks.length ? await deps.store.add(newTasks) : { added: [] as string[] };
+  task = await checkpoint(deps, task, "gate_passed", { status: "done", gate: `fork lane: queued ${added.length} finding(s)` });
+  await deps.log.log("gatekeeper", `fork lane: first analysis seen, queued ${added.length} finding(s)`, task.id);
+  return { ok: true, task };
 }
 
 async function say(deps: CrewDeps, task: Task, message: string): Promise<void> {

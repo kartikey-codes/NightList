@@ -18,8 +18,9 @@ export interface NewTask {
   repo: string;
   title: string;
   details: string;
-  /** "user" (the default) or "security": a task the security lane queued from a SonarQube finding. */
-  lane?: "user" | "security";
+  /** "user" (the default), "security" (a SonarQube-backlog finding on a security-lane repo), or
+   * "fork" (fork-lane work: setting up a fork's SonarQube project, or a backlog finding on it). */
+  lane?: "user" | "security" | "fork";
   /** Where a security-lane task came from ("sonar") and the finding it fixes. */
   source?: string;
   rule?: string;
@@ -111,6 +112,8 @@ export interface SonarOps {
   prIssues(project: string, pr: string | number): Promise<SonarIssue[]>;
   /** Open VULNERABILITY issues and TO_REVIEW hotspots on the main branch, most severe first. */
   backlog(project: string, limit: number): Promise<SonarIssue[]>;
+  /** True once the project has at least one analysis (the fork lane's first-scan wait). */
+  hasAnalysis(project: string): Promise<boolean>;
 }
 
 export interface WorktreeInfo {
@@ -143,6 +146,38 @@ export interface GitOps {
   revertFile(worktree: string, path: string): Promise<void>;
   /** Takes a draft PR out of draft (`gh pr ready`); the morning report's Approve button. */
   markReady(repo: string, prNumber: string | number): Promise<void>;
+  /** Merge a pushed `nightlist/*` branch straight into the default branch, no PR: the fork lane's
+   * one-off sonar-setup commit only, and only on a fork, never upstream. */
+  mergeBranch(repo: string, branch: string, title: string): Promise<{ merged: boolean; sha: string; base: string }>;
+}
+
+/** The fork lane's candidate checks and setup (nightlist/forks.py), steps A and B.1-4. */
+export interface ForkCandidate {
+  upstream: string;
+  why: string;
+}
+
+export interface ForkCheckResult {
+  ok: boolean;
+  name?: string;
+  reason?: string;
+}
+
+export interface ForkSetupResult {
+  ok: boolean;
+  name?: string;
+  github?: string;
+  sonarProjectKey?: string;
+  error?: string;
+}
+
+export interface ForksOps {
+  /** forks.yaml `candidates:` entries not yet in `forks:`. */
+  candidates(): Promise<ForkCandidate[]>;
+  /** The candidate rules (OSI license, not archived, pushed recently, has open issues, under the size cap). */
+  check(upstream: string): Promise<ForkCheckResult>;
+  /** Fork, enable Actions, create the SonarQube Cloud project, set SONAR_TOKEN; adds the fork to forks.yaml. */
+  setup(upstream: string): Promise<ForkSetupResult>;
 }
 
 /** One line of `nightlist/log.py`'s events.jsonl. */
