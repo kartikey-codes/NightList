@@ -131,6 +131,41 @@ class GitHub:
             self._git(clone, "worktree", "add", "-b", branch, str(worktree), f"origin/{base}")
         return {"worktree": str(worktree), "branch": branch, "base": base, "reused": "false"}
 
+    def changed_files(self, worktree: Path) -> list[str]:
+        """Every tracked file git status reports as modified, staged, or untracked (not ignored)."""
+        out = self._git(worktree, "status", "--porcelain")
+        files: set[str] = set()
+        for line in out.splitlines():
+            if not line.strip():
+                continue
+            rest = line[3:] if len(line) > 3 else line.lstrip()
+            if " -> " in rest:
+                rest = rest.split(" -> ", 1)[1]
+            rest = rest.strip().strip('"')
+            if rest:
+                files.add(rest)
+        return sorted(files)
+
+    def diff_stat(self, worktree: Path, base: str) -> dict[str, int]:
+        out = self._git(worktree, "diff", "--numstat", f"origin/{base}")
+        added = 0
+        removed = 0
+        for line in out.splitlines():
+            parts = line.split()
+            if len(parts) >= 2:
+                if parts[0] != "-": added += int(parts[0])
+                if parts[1] != "-": removed += int(parts[1])
+        return {"added": added, "removed": removed, "total": added + removed}
+
+    def revert_file(self, worktree: Path, path: str) -> None:
+        try:
+            self._git(worktree, "checkout", "--", path)
+        except GitHubError:
+            try:
+                (worktree / path).unlink(missing_ok=True)
+            except Exception:
+                pass
+
     def commit_all(self, worktree: Path, message: str, base: str | None = None) -> dict[str, object]:
         """Commit every change in the worktree. ``ahead`` counts commits the branch has over ``origin/<base>``."""
         self._git(worktree, "add", "-A")
@@ -177,6 +212,11 @@ class GitHub:
         self.push_branch(worktree, branch)
         return {**self.open_draft_pr(repo, branch, base, title, body), "branch": branch, "base": base}
 
+    def mark_ready(self, repo: Repo, pr_number: str | int) -> dict[str, object]:
+        """Take a draft PR out of draft (the morning report's Approve button)."""
+        self._ok(["gh", "pr", "ready", str(pr_number), "--repo", repo.github])
+        return {"ready": str(pr_number)}
+
 
 def _repo(args: argparse.Namespace) -> Repo:
     repo = find_repo(load_repos(args.repos), args.repo)
@@ -197,6 +237,9 @@ def main(argv: Sequence[str] | None = None, github: GitHub | None = None) -> int
         if name in ("pr", "publish"):
             p.add_argument("--title", required=True)
             p.add_argument("--body", default="")
+    ready = sub.add_parser("ready")
+    ready.add_argument("--repo", required=True)
+    ready.add_argument("--pr", required=True)
     commit = sub.add_parser("commit")
     commit.add_argument("--worktree", required=True)
     commit.add_argument("--message", required=True)
@@ -204,6 +247,14 @@ def main(argv: Sequence[str] | None = None, github: GitHub | None = None) -> int
     push = sub.add_parser("push")
     push.add_argument("--worktree", required=True)
     push.add_argument("--branch", required=True)
+    changed = sub.add_parser("changed-files")
+    changed.add_argument("--worktree", required=True)
+    diffstat = sub.add_parser("diff-stat")
+    diffstat.add_argument("--worktree", required=True)
+    diffstat.add_argument("--base", required=True)
+    revert = sub.add_parser("revert-file")
+    revert.add_argument("--worktree", required=True)
+    revert.add_argument("--path", required=True)
     args = parser.parse_args(argv)
 
     gh = github or GitHub()
@@ -217,10 +268,19 @@ def main(argv: Sequence[str] | None = None, github: GitHub | None = None) -> int
         elif args.command == "push":
             gh.push_branch(Path(args.worktree), args.branch)
             result = {"pushed": args.branch}
+        elif args.command == "changed-files":
+            result = {"files": gh.changed_files(Path(args.worktree))}
+        elif args.command == "diff-stat":
+            result = gh.diff_stat(Path(args.worktree), args.base)
+        elif args.command == "revert-file":
+            gh.revert_file(Path(args.worktree), args.path)
+            result = {"reverted": args.path}
         elif args.command == "pr":
             repo = _repo(args)
             base = gh.default_branch(repo, gh.repo_path(repo))
             result = gh.open_draft_pr(repo, branch_for(args.task), base, args.title, args.body)
+        elif args.command == "ready":
+            result = gh.mark_ready(_repo(args), args.pr)
         else:
             result = gh.publish(_repo(args), args.task, args.title, args.body)
     except (GitHubError, RegistryError) as exc:

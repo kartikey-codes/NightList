@@ -29,8 +29,8 @@ from nightlist.state import JsonStore
 
 STATUSES = ("queued", "running", "built", "pr_opened", "done", "failed", "carried")
 IN_FLIGHT = ("running", "built", "pr_opened")
-STEPS = ("worktree", "tirion", "built", "pr_opened")
-EXTRA_FIELDS = ("branch", "base", "worktree", "pr_url", "pr_number", "reason", "summary")
+STEPS = ("worktree", "tirion", "built", "pr_opened", "gate_waiting", "gate_passed")
+EXTRA_FIELDS = ("branch", "base", "worktree", "pr_url", "pr_number", "reason", "summary", "provider", "gate")
 
 
 class QueueError(ValueError):
@@ -90,19 +90,22 @@ class TaskQueue:
                     duplicates.append(task["id"])
                     continue
                 known.add(task["id"])
-                data["tasks"].append(
-                    {
-                        "id": task["id"],
-                        "repo": task["repo"],
-                        "title": task["title"],
-                        "details": task.get("details", ""),
-                        "status": "queued",
-                        "step": None,
-                        "attempts": 0,
-                        "added_at": _now(),
-                        "updated_at": _now(),
-                    }
-                )
+                new_task = {
+                    "id": task["id"],
+                    "repo": task["repo"],
+                    "title": task["title"],
+                    "details": task.get("details", ""),
+                    "lane": task.get("lane") or "user",
+                    "status": "queued",
+                    "step": None,
+                    "attempts": 0,
+                    "added_at": _now(),
+                    "updated_at": _now(),
+                }
+                for key in ("source", "rule", "file", "line"):
+                    if task.get(key) is not None:
+                        new_task[key] = task[key]
+                data["tasks"].append(new_task)
                 added.append(task["id"])
             if added:
                 self.store.save(data)

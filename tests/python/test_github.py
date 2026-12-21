@@ -136,6 +136,18 @@ def test_open_draft_pr_odd_url(tmp_path):
     assert gh.open_draft_pr(REPO, "nightlist/t", "main", "T", "")["number"] == 0
 
 
+def test_mark_ready(tmp_path):
+    gh, fake = make(tmp_path, ("pr|ready", CmdResult(0, "")))
+    assert gh.mark_ready(REPO, 7) == {"ready": "7"}
+    assert fake.ran("pr", "ready", "7", "--repo", "me/app")
+
+
+def test_mark_ready_failure_becomes_github_error(tmp_path):
+    gh, _ = make(tmp_path, ("pr|ready", CmdResult(1, "", "not found")))
+    with pytest.raises(GitHubError):
+        gh.mark_ready(REPO, 7)
+
+
 def test_failures_become_github_errors(tmp_path):
     gh, _ = make(tmp_path, ("pr list", CmdResult(4, "", "auth required")))
     with pytest.raises(GitHubError, match="auth required"):

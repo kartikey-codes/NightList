@@ -59,10 +59,30 @@ describe("task.md", () => {
     expect(text).toContain("Repo: app");
     expect(text).toContain("Title: add a README");
     expect(text).toContain("add a README with setup steps");
-    for (const rule of ["small, focused change", "add or adjust tests", "secrets", "Do not run git commit"]) {
+    for (const rule of ["smallest focused change", "Add or update tests", "secrets", "Never run git commit"]) {
       expect(text).toContain(rule);
     }
-    expect(renderTaskMd({ ...task, details: "" })).toContain("## What to do\n\nadd a README\n");
+    expect(renderTaskMd({ ...task, details: "" })).toContain("add a README");
+  });
+
+  it("is under ~40 lines and stays stable (snapshot)", () => {
+    const text = renderTaskMd(task);
+    expect(text.split("\n").length).toBeLessThanOrEqual(42);
+    expect(text).toMatchSnapshot();
+  });
+
+  it("tells Tirion which SonarQube finding to fix when the task came from the security lane", () => {
+    const text = renderTaskMd({
+      ...task,
+      source: "sonar",
+      rule: "python:S8707",
+      file: "nightlist/config.py",
+      line: 42,
+    });
+    expect(text).toContain("python:S8707");
+    expect(text).toContain("nightlist/config.py:42");
+    expect(text).toContain("don't touch unrelated code");
+    expect(text).toMatchSnapshot();
   });
 });
 
@@ -139,13 +159,13 @@ describe("runTirion", () => {
     expect(seen[0].args).toEqual([
       "--prompt",
       `@${taskMd}`,
+      "--session-id",
+      `nl-${task.id}`,
+      "--resume-existing",
       "--format",
       "result-json",
       "--prompt-permission-mode",
       "fail-on-ask",
-      "--session-id",
-      "nl-ab12cd34",
-      "--resume-existing",
       "--cd",
       "/wt/ab12cd34",
       "--timeout",
@@ -154,8 +174,8 @@ describe("runTirion", () => {
     expect(seen[0].env).toEqual({ PATH: "/bin", HOME: "/h", GEMINI_API_KEY: "g" });
     expect(readFileSync(taskMd, "utf8")).toContain("Repo: app");
     const saved = JSON.parse(readFileSync(result.resultPath, "utf8"));
-    expect(saved).toMatchObject({ task_id: task.id, kind: "ok", exit_code: 0, attempt: 1 });
-    expect(saved.result.final_text).toBe("done");
+    expect(saved[0]).toMatchObject({ task_id: task.id, kind: "ok", exit_code: 0, attempt: 1 });
+    expect(saved[0].result.final_text).toBe("done");
   });
 
   it("uses $TIRION_BIN when no binary is given, and retries exit 75 after a pause", async () => {
@@ -199,7 +219,7 @@ describe("runTirion", () => {
         return { exitCode: 75, stdout: "", stderr: "lost" };
       },
     });
-    expect(calls).toBe(2);
+    expect(calls).toBe(3);
     expect(result.kind).toBe("retryable");
   });
 
@@ -212,6 +232,34 @@ describe("runTirion", () => {
     });
     expect(result).toMatchObject({ ok: false, kind: "failed" });
     expect(result.error).toContain("could not start tirion");
+  });
+});
+
+describe("forceFallback", () => {
+  const dir = () => mkdtempSync(join(tmpdir(), "nightlist-builder-forcefb-"));
+
+  it("skips the claude attempts and runs the fallback profile directly", async () => {
+    const seen: Array<{ args: string[] }> = [];
+    const exec: ExecFn = async (command, args) => {
+      seen.push({ args });
+      return ok();
+    };
+    const result = await runTirion(task, "/wt", {
+      runsDir: dir(),
+      timeoutSeconds: 5,
+      tirionBin: "tirion",
+      forceFallback: true,
+      fallbackProfile: "gemini",
+      fallbackModel: "gemini-pro-latest",
+      exec,
+    });
+    expect(seen).toHaveLength(1);
+    expect(seen[0].args).toContain("--build-provider-profile");
+    expect(seen[0].args).toContain("gemini");
+    expect(seen[0].args).toContain(`nl-${task.id}-gemini`);
+    expect(result.provider).toBe("gemini");
+    expect(result.fellBack).toBe(true);
+    expect(result.ok).toBe(true);
   });
 });
 

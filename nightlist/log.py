@@ -122,6 +122,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     write.add_argument("--field", action="append", default=[], metavar="KEY=VALUE")
     tail = sub.add_parser("tail", help="print the last events as JSON")
     tail.add_argument("-n", type=int, default=20)
+    tail.add_argument("--all", action="store_true", help="every event ever written, not just the last -n")
     args = parser.parse_args(argv)
 
     logger = RunLogger(args.runs_dir)
@@ -133,7 +134,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 2
         print(json.dumps({"ok": True, "event": logger.log(args.agent, args.message, args.task, **extra)}))
     else:
-        print(json.dumps({"ok": True, "events": logger.read_events(max(args.n, 1))}))
+        print(json.dumps({"ok": True, "events": logger.read_events(None if args.all else max(args.n, 1))}))
     return 0
 
 

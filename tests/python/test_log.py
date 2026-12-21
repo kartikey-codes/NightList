@@ -65,3 +65,7 @@ def test_cli(tmp_path, capsys):
     assert json.loads(capsys.readouterr().out)["ok"] is False
     assert log.main([*base, "tail", "-n", "5"]) == 0
     assert len(json.loads(capsys.readouterr().out)["events"]) == 1
+    log.main([*base, "write", "second", "--agent", "gate"])
+    capsys.readouterr()
+    assert log.main([*base, "tail", "-n", "1", "--all"]) == 0
+    assert len(json.loads(capsys.readouterr().out)["events"]) == 2
