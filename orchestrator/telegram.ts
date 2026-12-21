@@ -5,9 +5,12 @@ import {
   createTelegramAdapter,
   createTelegramPoller,
 } from "@future-agi/omega-gateway";
-import { formatQueue, intake, reporter } from "./agents.ts";
+import { join } from "node:path";
+import { PyPendingClarificationStore, formatQueue, intake } from "./agents.ts";
 import type { CrewDeps } from "./agents.ts";
 import type { NightState } from "./night.ts";
+import { buildNightRecord, handleApprove, handleAsk, handleReview, morningReport } from "./report.ts";
+import type { LogEvent, NightRecord } from "./report.ts";
 import type { RunLog, Task } from "./types.ts";
 
 const TELEGRAM_LIMIT = 4000;
@@ -20,6 +23,9 @@ export const HELP = [
   "- /run starts the night now (/run 2 runs only task 2 of /queue)",
   "- /retry puts failed tasks back in the queue (/retry 2 for task 2, /retry all for every failed one)",
   "- /report shows the summary so far",
+  "- /approve marks this night's draft PRs whose gate passed as ready for review",
+  "- /review sends each of this night's PR links",
+  "- /ask <question> is answered from this night's report only",
 ].join("\n");
 
 /** What the handler needs from the process that owns the night run. */
@@ -35,6 +41,12 @@ export interface HandlerDeps {
   crew: CrewDeps;
   night: NightControl;
   now?: () => Date;
+  /** Every event the run log has (nightlist/log.py's events.jsonl), for the morning report. */
+  readEvents?: () => Promise<LogEvent[]>;
+  /** Repo names in the security lane (config.ts's loadSecurityLaneRepos). */
+  securityRepos?: ReadonlySet<string>;
+  /** When tonight's (or last night's) run began: the report covers only what happened since. */
+  since?: () => Date | null;
 }
 
 export function splitMessage(text: string, limit = TELEGRAM_LIMIT): string[] {
@@ -67,12 +79,47 @@ export function createHandler(deps: HandlerDeps): (text: string) => Promise<stri
   const { crew, night } = deps;
   const now = deps.now ?? (() => new Date());
 
+  const pendingFile = join(crew.dataDir || "data", "state", "pending_clarification.json");
+  const pendingStore = new PyPendingClarificationStore(pendingFile);
+
+  const nightRecord = async (): Promise<NightRecord> => {
+    const tasks = await crew.store.list();
+    const events = deps.readEvents ? await deps.readEvents() : [];
+    return buildNightRecord(tasks, events, { since: deps.since?.() ?? null });
+  };
+
   const queued = async (text: string) => {
-    const result = await intake(crew, text);
-    const lines = [`Got ${result.tasks.length} task${result.tasks.length === 1 ? "" : "s"} for tonight${result.added.length < result.tasks.length ? ` (${result.duplicates.length} already queued)` : ""}:`];
-    result.tasks.forEach((task, i) => lines.push(`${i + 1}. ${task.repo}: ${task.title} [${task.id}]`));
+    const pending = await pendingStore.get();
+    let textToParse = text;
+    if (pending) {
+      textToParse = `Clarification answer for '${pending.rawText}': ${text}`;
+      await pendingStore.clear();
+    }
+
+    const result = await intake(crew, textToParse);
+    if (!result.tasks.length && !result.unclear.length && !result.questions?.length) return HELP;
+    const questions = result.questions ?? [];
+
+    if (questions.length > 0) {
+      const question = questions[0];
+      await pendingStore.set({ rawText: text, question });
+
+      if (result.tasks.length > 0) {
+        const taskSummary = result.tasks.map((t, i) => `${i + 1}. ${t.repo}: ${t.title} [${t.id}]`).join(", ");
+        return `Queued ${result.tasks.length} for tonight: ${taskSummary} | One question: ${question}`;
+      } else {
+        return `One question: ${question}`;
+      }
+    }
+
+    const lines: string[] = [];
+    if (result.tasks.length > 0) {
+      lines.push(`Got ${result.tasks.length} task${result.tasks.length === 1 ? "" : "s"} for tonight${result.added.length < result.tasks.length ? ` (${result.duplicates.length} already queued)` : ""}:`);
+      result.tasks.forEach((task, i) => lines.push(`${i + 1}. ${task.repo}: ${task.title} [${task.id}]`));
+    }
     if (result.unclear.length) {
-      lines.push("", "I could not place these, please resend them as \"<repo>: <what to do>\":");
+      if (lines.length > 0) lines.push("");
+      lines.push("I could not place these, please resend them as \"<repo>: <what to do>\":");
       for (const item of result.unclear) lines.push(`- ${item.text.split("\n")[0]} (${item.reason})`);
     }
     return lines.join("\n");
@@ -128,11 +175,18 @@ export function createHandler(deps: HandlerDeps): (text: string) => Promise<stri
 
   return async (raw: string): Promise<string> => {
     const text = raw.trim();
-    if (/^tonight\s*:/i.test(text)) return queued(text);
+    if (!text.startsWith("/")) return queued(text);
     const [command, ...rest] = text.split(/\s+/);
     switch (command.toLowerCase().replace(/@\w+$/, "")) {
-      case "/queue":
-        return formatQueue(await crew.store.list());
+      case "/queue": {
+        const tasks = await crew.store.list();
+        const formatted = formatQueue(tasks);
+        const pending = await pendingStore.get();
+        if (pending) {
+          return `${formatted}\n\nPending question: ${pending.question}`;
+        }
+        return formatted;
+      }
       case "/status":
         return status();
       case "/run":
@@ -140,7 +194,13 @@ export function createHandler(deps: HandlerDeps): (text: string) => Promise<stri
       case "/retry":
         return retry(rest[0] ?? "");
       case "/report":
-        return reporter(await crew.store.list(), now());
+        return morningReport(await nightRecord(), { llmProvider: crew.llmProvider, log: crew.log });
+      case "/approve":
+        return handleApprove({ git: crew.git, log: crew.log, record: await nightRecord() });
+      case "/review":
+        return handleReview(await nightRecord());
+      case "/ask":
+        return handleAsk(rest.join(" "), await nightRecord(), { llmProvider: crew.llmProvider, log: crew.log });
       default:
         return HELP;
     }

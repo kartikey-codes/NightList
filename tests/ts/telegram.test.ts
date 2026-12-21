@@ -47,8 +47,10 @@ describe("the command handler", () => {
     await crew.deps.store.add([task("aa11"), task("bb22")]);
     await crew.deps.store.mark("aa11", { status: "done", prUrl: "https://pr/1" });
     expect(await handle("/queue")).toContain("1. \u2705 app: do aa11 [aa11] https://pr/1\n2. \u23f3 app: do bb22 [bb22]");
-    expect(await handle("/report@nightlist_bot")).toContain("NightList report 2026-12-21: 1 done, 0 failed, 0 carried, 1 waiting");
-    expect(await handle("hello there")).toBe(HELP);
+    const report = await handle("/report@nightlist_bot");
+    expect(report).toContain("Shipped:\n- app: do aa11 https://pr/1");
+    expect(report).toContain("Numbers: 2 task(s)");
+    expect(await handle("/help")).toBe(HELP);
     expect(await handle("/start")).toBe(HELP);
   });
 

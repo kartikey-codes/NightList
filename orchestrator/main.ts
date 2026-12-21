@@ -7,15 +7,28 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { PyGitOps, PyRunLog, PyTaskStore, parseList } from "./adapters.ts";
+import { PyGitOps, PyRunLog, PySonarOps, PyTaskStore, parseList } from "./adapters.ts";
+import { makeSecurityTask, securityTaskId } from "./agents.ts";
+import { buildNightRecord, lastNightStart, morningReport } from "./report.ts";
 import type { CrewDeps } from "./agents.ts";
-import { ConfigError, loadConfig } from "./config.ts";
+import { ConfigError, loadAllowedRepos, loadConfig, loadSecurityLaneRepos, loadSonarProjectKeys } from "./config.ts";
 import type { Config } from "./config.ts";
 import { newNightState, runNight } from "./night.ts";
-import { PyNightMemory, currentNightKey, nextStop, startScheduler } from "./scheduler.ts";
+import {
+  PyKeyValueState,
+  PyNightMemory,
+  currentNightKey,
+  dateKey,
+  nextStop,
+  pickSecurityLaneRepo,
+  startMorningReportScheduler,
+  startScheduler,
+} from "./scheduler.ts";
+import type { KeyValueState } from "./scheduler.ts";
 import { createBot, createHandler, createNotifier } from "./telegram.ts";
 import type { NightControl } from "./telegram.ts";
 import { IN_FLIGHT } from "./types.ts";
+import type { LogEvent, NewTask, Task } from "./types.ts";
 
 export interface Io {
   out: (line: string) => void;
@@ -52,11 +65,64 @@ export function buildCrew(config: Config, env: NodeJS.ProcessEnv, io: Io): CrewD
     log,
     git: new PyGitOps(py),
     builder: { runsDir: config.runsDir, root: config.root, timeoutSeconds: config.timeoutSeconds, sourceEnv: env },
+    allowedRepos: () => loadAllowedRepos(config.reposFile),
+    dataDir: config.dataDir,
+    sonar: new PySonarOps(py),
+    sonarProjectKeys: loadSonarProjectKeys(config.reposFile),
     parse: (text) => parseList(text, py),
     notify: async (text) => {
       if (send) await send(text);
       else await log.log("reporter", `(Telegram is not configured) ${text.split("\n")[0]}`);
     },
+  };
+}
+
+/** How many backlog findings to look at per repo on one pull (default 2, env SECURITY_LANE_PER_REPO). */
+function securityLanePerRepo(env: NodeJS.ProcessEnv): number {
+  return parseInt(env.SECURITY_LANE_PER_REPO ?? "", 10) || 2;
+}
+
+/**
+ * Build the `pullSecurityWork` hook: one SonarQube finding at a time, from the next repo
+ * `pickSecurityLaneRepo` rotates to, skipping findings already queued tonight or on an earlier
+ * night (deduped by `securityTaskId`, a hash of repo+rule+file+line). Null once every security-lane
+ * repo has nothing left, or the night's SECURITY_LANE_MAX_TASKS cap is reached.
+ */
+export function makeSecurityLanePuller(
+  config: Config,
+  crew: CrewDeps,
+  state: KeyValueState,
+  now: () => Date,
+): () => Promise<NewTask | null> {
+  const repos = loadSecurityLaneRepos(config.reposFile);
+  const perRepoLimit = securityLanePerRepo(process.env);
+
+  return async (): Promise<NewTask | null> => {
+    const today = dateKey(now());
+    let rotation = (await state.get<number>("rotation")) ?? 0;
+    const usedTonight = (await state.get<number>(`count.${today}`)) ?? 0;
+    const known = new Set((await crew.store.list()).map((t: Task) => t.id));
+
+    for (let attempt = 0; attempt < repos.length; attempt++) {
+      const picked = pickSecurityLaneRepo(repos, rotation, usedTonight, config.securityLaneMaxTasks);
+      if (!picked) return null;
+      rotation = picked.nextRotation;
+      const repo = repos.find((r) => r.name === picked.name);
+      if (!repo || !repo.sonarProjectKey) continue;
+      let findings;
+      try {
+        findings = await crew.sonar.backlog(repo.sonarProjectKey, perRepoLimit);
+      } catch (error) {
+        await crew.log.log("planner", `security lane: could not read backlog for ${repo.name}: ${(error as Error).message}`);
+        continue;
+      }
+      const finding = findings.find((f) => !known.has(securityTaskId(repo.name, f)));
+      if (!finding) continue;
+      await state.set("rotation", rotation);
+      await state.set(`count.${today}`, usedTonight + 1);
+      return makeSecurityTask(repo.name, finding);
+    }
+    return null;
   };
 }
 
@@ -72,10 +138,31 @@ async function runBot(config: Config, crew: CrewDeps, io: Io): Promise<number> {
   const state = newNightState();
   const fail = (what: string) => (error: unknown) => crew.log.log("supervisor", `${what}: ${(error as Error).message}`);
 
+  const readEvents = async (): Promise<LogEvent[]> => {
+    try {
+      return crew.log instanceof PyRunLog ? await crew.log.readEvents() : [];
+    } catch {
+      return [];
+    }
+  };
+  const securityState = new PyKeyValueState(join(config.dataDir, "state", "security.json"), { cwd: config.root, env: { DATA_DIR: config.dataDir } });
+  const pullSecurityWork = makeSecurityLanePuller(config, crew, securityState, now);
+
   const launch = (only?: string, deadline?: Date, resume = false): boolean => {
     if (state.running) return false;
     const shouldStop = deadline ? () => now().getTime() >= deadline.getTime() : undefined;
-    void runNight(crew, { only, state, resume, shouldStop, now }).catch(async (error: unknown) => {
+    const pad = (n: number) => String(n).padStart(2, "0");
+    void runNight(crew, {
+      only,
+      state,
+      resume,
+      shouldStop,
+      now,
+      minNightHours: config.minNightHours,
+      pullSecurityWork,
+      idleWaitMs: io.tickMs,
+      morningReportAt: `${pad(config.morningReportAt.hours)}:${pad(config.morningReportAt.minutes)}`,
+    }).catch(async (error: unknown) => {
       await fail("night run stopped by an error")(error);
       await crew.notify(`\u26a0\ufe0f The night run stopped: ${(error as Error).message}\nIt will pick up from its last checkpoint on /run or when the bot restarts.`).catch(() => undefined);
     });
@@ -91,7 +178,7 @@ async function runBot(config: Config, crew: CrewDeps, io: Io): Promise<number> {
   const bot = createBot({
     token: config.botToken,
     allowedUserId: config.allowedUserId,
-    handler: createHandler({ crew, night, now }),
+    handler: createHandler({ crew, night, now, readEvents, since: () => lastNightStart(now(), config.nightStart) }),
     log: crew.log,
     fetch: io.fetch,
     timeoutSec: io.pollSec,
@@ -110,6 +197,23 @@ async function runBot(config: Config, crew: CrewDeps, io: Io): Promise<number> {
     launch(undefined, inNight ? nextStop(now(), config.nightStop) : undefined, true);
   }
 
+  const morningReportScheduler = startMorningReportScheduler(
+    {
+      now,
+      at: config.morningReportAt,
+      memory: new PyNightMemory(join(config.dataDir, "state", "report.json"), { cwd: config.root, env: { DATA_DIR: config.dataDir } }, "last_report"),
+      nightMemory: new PyNightMemory(join(config.dataDir, "state", "scheduler.json"), { cwd: config.root, env: { DATA_DIR: config.dataDir } }),
+      send: async () => {
+        const record = buildNightRecord(await crew.store.list(), await readEvents(), { since: lastNightStart(now(), config.nightStart) });
+        const text = await morningReport(record, { llmProvider: crew.llmProvider, log: crew.log });
+        await crew.log.log("reporter", `morning report: ${text.split("\n")[0]}`);
+        await crew.notify(`${text}\n\n/approve marks the passed PRs ready, /review lists them, /ask <question> asks about the night.`).catch(() => undefined);
+      },
+    },
+    (error) => void fail("morning report scheduler")(error),
+    io.tickMs,
+  );
+
   const scheduler = startScheduler(
     {
       now,
@@ -126,6 +230,7 @@ async function runBot(config: Config, crew: CrewDeps, io: Io): Promise<number> {
 
   await (io.waitForStop ?? stopSignal());
   scheduler.stop();
+  morningReportScheduler.stop();
   bot.stop();
   await crew.log.log("supervisor", "bot stopped");
   return 0;
@@ -151,7 +256,7 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env,
   const crew = buildCrew(config, env, full);
   if (command === "bot") return runBot(config, crew, full);
 
-  const result = await runNight(crew, { resume: command === "resume", now: full.now });
+  const result = await runNight(crew, { resume: command === "resume", now: full.now, minNightHours: 0, morningReportAt: "the usual time" });
   out(result.report);
   return 0;
 }
