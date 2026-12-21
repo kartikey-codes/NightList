@@ -4,12 +4,16 @@ import type { PyOptions } from "./py.ts";
 import type {
   CommitInfo,
   GitOps,
+  LogEvent,
   MarkPatch,
   NewTask,
   ParsedList,
   PrInfo,
   RequeueResult,
   RunLog,
+  SonarGateResult,
+  SonarIssue,
+  SonarOps,
   Task,
   TaskStatus,
   TaskStore,
@@ -61,6 +65,8 @@ export class PyTaskStore implements TaskStore {
     flag("--pr-number", patch.prNumber);
     flag("--reason", patch.reason);
     flag("--summary", patch.summary);
+    flag("--provider", patch.provider);
+    flag("--gate", patch.gate);
     if (patch.addAttempt) args.push("--add-attempt");
     return (await runPy<{ task: Task }>("queue", args, this.options)).task;
   }
@@ -95,6 +101,16 @@ export class PyRunLog implements RunLog {
       console.error(`[nightlist] could not write log line: ${(error as Error).message}`);
     }
   }
+
+  /** Every event ever written to events.jsonl (the Reporter builds NightRecord from these). */
+  async readEvents(): Promise<LogEvent[]> {
+    try {
+      const out = await runPy<{ events: LogEvent[] }>("log", ["--runs-dir", this.runsDir, "tail", "--all"], this.options);
+      return out.events ?? [];
+    } catch {
+      return [];
+    }
+  }
 }
 
 export class PyGitOps implements GitOps {
@@ -117,6 +133,64 @@ export class PyGitOps implements GitOps {
   publish(repo: string, taskId: string, title: string, body: string): Promise<PrInfo> {
     const args = ["--repos", this.reposFile, "publish", "--repo", repo, "--task", taskId, "--title", title, "--body", body];
     return runPy("github", args, this.options);
+  }
+
+  async changedFiles(worktree: string): Promise<string[]> {
+    const args = ["--repos", this.reposFile, "changed-files", "--worktree", worktree];
+    return (await runPy<{files: string[]}>("github", args, this.options)).files;
+  }
+
+  async diffStat(worktree: string, base: string): Promise<{ total: number }> {
+    const args = ["--repos", this.reposFile, "diff-stat", "--worktree", worktree, "--base", base];
+    return runPy<{ total: number }>("github", args, this.options);
+  }
+
+  async revertFile(worktree: string, path: string): Promise<void> {
+    const args = ["--repos", this.reposFile, "revert-file", "--worktree", worktree, "--path", path];
+    await runPy("github", args, this.options);
+  }
+
+  async markReady(repo: string, prNumber: string | number): Promise<void> {
+    const args = ["--repos", this.reposFile, "ready", "--repo", repo, "--pr", String(prNumber)];
+    await runPy("github", args, this.options);
+  }
+}
+
+/** SonarQube Cloud queries, run through `python -m nightlist.sonar` (nightlist/sonar.py). */
+export class PySonarOps implements SonarOps {
+  private readonly options: PyOptions;
+  constructor(options: PyAdapterOptions = {}) {
+    this.options = options;
+  }
+
+  async gate(project: string, pr: string | number): Promise<SonarGateResult> {
+    const out = await runPy<{ ok: boolean; status?: SonarGateResult["status"]; conditions?: unknown[]; error?: string }>(
+      "sonar",
+      ["gate", "--project", project, "--pr", String(pr)],
+      this.options,
+    );
+    if (out.ok === false) throw new Error(out.error ?? "sonar gate failed");
+    return { status: out.status ?? "PENDING", conditions: out.conditions ?? [] };
+  }
+
+  async prIssues(project: string, pr: string | number): Promise<SonarIssue[]> {
+    const out = await runPy<{ ok: boolean; issues?: SonarIssue[]; error?: string }>(
+      "sonar",
+      ["pr-issues", "--project", project, "--pr", String(pr)],
+      this.options,
+    );
+    if (out.ok === false) throw new Error(out.error ?? "sonar pr-issues failed");
+    return out.issues ?? [];
+  }
+
+  async backlog(project: string, limit: number): Promise<SonarIssue[]> {
+    const out = await runPy<{ ok: boolean; issues?: SonarIssue[]; error?: string }>(
+      "sonar",
+      ["backlog", "--project", project, "--limit", String(limit)],
+      this.options,
+    );
+    if (out.ok === false) throw new Error(out.error ?? "sonar backlog failed");
+    return out.issues ?? [];
   }
 }
 

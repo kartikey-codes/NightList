@@ -71,9 +71,9 @@ describe("main", () => {
     expect(await main(["night"], s.env, { ...s.io, fetch: telegram.fetch })).toBe(0);
     const texts = telegram.texts();
     expect(texts[0]).toContain("Night run started: 1 task(s) waiting");
-    expect(texts.some((t) => t.startsWith("\u23ed Carried over: ghost: haunt \u2014 error:") && t.includes("unknown repo 'ghost'") && !t.includes("\n") && t.length < 250)).toBe(true);
-    expect(texts.at(-1)).toContain("1 carried");
-    expect((await s.store.get("gh05"))?.status).toBe("carried");
+    expect(texts.some((t) => t.startsWith("\u274c Failed: ghost: haunt \u2014") && t.includes("repos.yaml or forks.yaml") && !t.includes("\n") && t.length < 250)).toBe(true);
+    expect(texts.at(-2)).toContain("1 failed");
+    expect((await s.store.get("gh05"))?.status).toBe("failed");
   });
 
   it("the bot: queues a list from Telegram, shows the queue and runs a task on /run", async () => {
@@ -95,7 +95,7 @@ describe("main", () => {
       pollSec: 1,
       tickMs: 50,
     });
-    await until(() => telegram.texts().some((t) => t.startsWith("\u23ed Carried over: ghost")), 20000);
+    await until(() => telegram.texts().some((t) => t.startsWith("\u274c Failed: ghost")), 20000);
     stop();
     expect(await running).toBe(0);
 
@@ -120,6 +120,7 @@ describe("main", () => {
     await until(() => telegram.texts().some((t) => t.includes("Night run started")));
     await until(() => s.logText().includes("picked up again at task 1 of 1, step worktree"));
     await until(() => telegram.texts().some((t) => t.includes("1 failed") || t.includes("1 carried")), 20000);
+    // this one already fails fast (step 'worktree' is marked done, so it resumes at Tirion and the fake binary cannot start)
     stop();
     expect(await running).toBe(0);
   });
@@ -131,7 +132,7 @@ describe("main", () => {
     let stop = () => {};
     const waitForStop = new Promise<void>((resolve) => (stop = resolve));
     const running = main(["bot"], s.env, { ...s.io, fetch: telegram.fetch, waitForStop, now: () => new Date(2026, 11, 21, 22, 5), pollSec: 1, tickMs: 50 });
-    await until(() => telegram.texts().some((t) => t.includes("1 carried")), 20000);
+    await until(() => telegram.texts().some((t) => t.includes("1 failed")), 20000);
     stop();
     expect(await running).toBe(0);
     expect(readFileSync(join(s.dir, "data", "state", "scheduler.json"), "utf8")).toContain("2026-12-21");

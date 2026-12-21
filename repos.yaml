@@ -1,6 +1,11 @@
 # The repos the night crew works on (all of kartikey-codes' own, non-archived repos).
 # sonar_project_key is empty where the repo is not on SonarQube Cloud yet.
 repos:
+  - name: NightList
+    github: kartikey-codes/NightList
+    path: ~/code/targets/NightList
+    sonar_project_key: "kartikey-codes_NightList"
+    security_lane: true
   - name: AutoCloudfareConnect_Setup
     github: kartikey-codes/AutoCloudfareConnect_Setup
     path: ~/code/targets/AutoCloudfareConnect_Setup

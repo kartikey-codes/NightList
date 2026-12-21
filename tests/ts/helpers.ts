@@ -5,12 +5,41 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PyRunLog, PyTaskStore } from "../../orchestrator/adapters.ts";
 import type { CrewDeps } from "../../orchestrator/agents.ts";
-import type { CommitInfo, GitOps, NewTask, ParsedList, PrInfo, WorktreeInfo } from "../../orchestrator/types.ts";
+import type {
+  CommitInfo,
+  GitOps,
+  NewTask,
+  ParsedList,
+  PrInfo,
+  SonarGateResult,
+  SonarIssue,
+  SonarOps,
+  WorktreeInfo,
+} from "../../orchestrator/types.ts";
 
 export type TirionMode = "ok" | "nochange" | "fail" | "retry" | "timeout" | "garbage";
+export type SecretsMode = "clean" | "found" | "unavailable";
 
+// `secrets scan` is handled separately from the build modes above: it logs to its own file so the
+// build-launch counters in tests stay about Tirion build runs only.
 const FAKE_TIRION = `#!/bin/bash
 here="$(cd "$(dirname "$0")" && pwd)"
+if [ "$1" = "secrets" ] && [ "$2" = "scan" ]; then
+  echo "$@" >> "$here/secrets-calls.log"
+  secrets_mode="$(cat "$here/secrets-mode" 2>/dev/null || echo clean)"
+  if [ "$secrets_mode" = "unavailable" ]; then
+    exit 127
+  fi
+  if [ "$3" = "--help" ]; then
+    echo "usage: tirion secrets scan [--json] <path>"
+    exit 0
+  fi
+  if [ "$secrets_mode" = "found" ]; then
+    echo "found 1 secret: AWS_SECRET_ACCESS_KEY in config.py"
+    exit 1
+  fi
+  exit 0
+fi
 echo "$@" >> "$here/calls.log"
 env > "$here/last-env.txt"
 mode="$(cat "$here/mode" 2>/dev/null || echo ok)"
@@ -30,14 +59,23 @@ case "$mode" in
 esac
 `;
 
-export function makeTirion(dir: string): { bin: string; setMode(mode: TirionMode): void; calls(): string[]; lastEnv(): string } {
+export function makeTirion(dir: string): {
+  bin: string;
+  setMode(mode: TirionMode): void;
+  setSecretsMode(mode: SecretsMode): void;
+  calls(): string[];
+  secretsCalls(): string[];
+  lastEnv(): string;
+} {
   const bin = join(dir, "tirion");
   writeFileSync(bin, FAKE_TIRION);
   chmodSync(bin, 0o755);
   return {
     bin,
     setMode: (mode) => writeFileSync(join(dir, "mode"), mode),
+    setSecretsMode: (mode) => writeFileSync(join(dir, "secrets-mode"), mode),
     calls: () => (existsSync(join(dir, "calls.log")) ? readFileSync(join(dir, "calls.log"), "utf8").trim().split("\n") : []),
+    secretsCalls: () => (existsSync(join(dir, "secrets-calls.log")) ? readFileSync(join(dir, "secrets-calls.log"), "utf8").trim().split("\n") : []),
     lastEnv: () => readFileSync(join(dir, "last-env.txt"), "utf8"),
   };
 }
@@ -49,6 +87,7 @@ export interface FakeGit extends GitOps {
   /** ahead count the next commit reports */
   ahead: number;
   failPublish?: string;
+  readyCalls: Array<{ repo: string; prNumber: string | number }>;
 }
 
 export function makeGit(root: string): FakeGit {
@@ -57,6 +96,7 @@ export function makeGit(root: string): FakeGit {
     commits: [],
     published: [],
     ahead: 1,
+    readyCalls: [],
     async createWorktree(repo: string, taskId: string): Promise<WorktreeInfo> {
       const worktree = join(root, "worktrees", taskId);
       mkdirSync(worktree, { recursive: true });
@@ -79,11 +119,59 @@ export function makeGit(root: string): FakeGit {
         base: "main",
       };
     },
+    async changedFiles(): Promise<string[]> {
+      return ["src/app.ts"];
+    },
+    async diffStat(): Promise<{ total: number }> {
+      return { total: 1 };
+    },
+    async revertFile(): Promise<void> {},
+    async markReady(repo: string, prNumber: string | number): Promise<void> {
+      git.readyCalls.push({ repo, prNumber });
+    },
   };
   return git;
 }
 
 export const task = (id: string, repo = "app", title = `do ${id}`): NewTask => ({ id, repo, title, details: `${title} in detail` });
+
+/** A fake SonarQube Cloud: scripted gate statuses and issues, no network. */
+export interface FakeSonar extends SonarOps {
+  /** Statuses `gate()` returns in order, one per call; the last repeats once exhausted. */
+  gateStatuses: SonarGateResult["status"][];
+  gateCalls: Array<{ project: string; pr: string | number }>;
+  issues: SonarIssue[];
+  backlogItems: SonarIssue[];
+  backlogCalls: Array<{ project: string; limit: number }>;
+}
+
+export function makeFakeSonar(
+  gateStatuses: SonarGateResult["status"][] = ["OK"],
+  issues: SonarIssue[] = [],
+  backlogItems: SonarIssue[] = [],
+): FakeSonar {
+  const sonar: FakeSonar = {
+    gateStatuses,
+    gateCalls: [],
+    issues,
+    backlogItems,
+    backlogCalls: [],
+    async gate(project, pr) {
+      sonar.gateCalls.push({ project, pr });
+      const index = Math.min(sonar.gateCalls.length - 1, sonar.gateStatuses.length - 1);
+      const status = sonar.gateStatuses[Math.max(0, index)] ?? "PENDING";
+      return { status, conditions: [] };
+    },
+    async prIssues() {
+      return sonar.issues;
+    },
+    async backlog(project, limit) {
+      sonar.backlogCalls.push({ project, limit });
+      return sonar.backlogItems.slice(0, limit);
+    },
+  };
+  return sonar;
+}
 
 export interface Crew {
   dir: string;
@@ -108,7 +196,7 @@ export function makeCrew(overrides: Partial<CrewDeps> = {}): Crew {
   const git = makeGit(dir);
   const notices: string[] = [];
   const options = { env: { DATA_DIR: dataDir, RUNS_DIR: runsDir }, runsDir };
-  const build = (extra: Partial<CrewDeps>): CrewDeps => ({
+  const build = (extra: Partial<CrewDeps> & { allowedRepos?: string[] | (() => string[]) }): CrewDeps => ({
     store: new PyTaskStore(options),
     log: new PyRunLog(options),
     git,
@@ -121,11 +209,14 @@ export function makeCrew(overrides: Partial<CrewDeps> = {}): Crew {
       retryDelayMs: 1,
       sleep: async () => undefined,
     },
+    sonar: makeFakeSonar(),
+    sonarProjectKeys: {},
     parse: async (): Promise<ParsedList> => ({ tasks: [], unclear: [] }),
     notify: async (text: string) => {
       notices.push(text);
     },
     ...extra,
+    allowedRepos: typeof extra.allowedRepos === "function" ? extra.allowedRepos : () => (extra.allowedRepos ?? ["app"]),
   });
   return {
     dir,

@@ -3,8 +3,18 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ConfigError, loadConfig, parseTime, repoRoot } from "../../orchestrator/config.ts";
-import { PyNightMemory, currentNightKey, dateKey, nextStop, schedulerTick, startScheduler } from "../../orchestrator/scheduler.ts";
-import type { NightMemory, SchedulerDeps } from "../../orchestrator/scheduler.ts";
+import {
+  PyKeyValueState,
+  PyNightMemory,
+  currentNightKey,
+  dateKey,
+  morningReportTick,
+  nextStop,
+  pickSecurityLaneRepo,
+  schedulerTick,
+  startScheduler,
+} from "../../orchestrator/scheduler.ts";
+import type { MorningReportDeps, NightMemory, SchedulerDeps } from "../../orchestrator/scheduler.ts";
 
 const at = (day: number, hour: number, minute = 0) => new Date(2026, 11, day, hour, minute, 0);
 const start = { hours: 22, minutes: 0 };
@@ -46,7 +56,6 @@ function deps(overrides: Partial<SchedulerDeps> = {}) {
     start,
     stop,
     memory,
-    pending: async () => 2,
     isRunning: () => false,
     launch: (deadline, key) => void launches.push({ deadline, key }),
     ...overrides,
@@ -64,18 +73,19 @@ describe("schedulerTick", () => {
     expect(d.launches).toHaveLength(1);
   });
 
-  it("does nothing in the daytime, while busy, or with an empty queue", async () => {
+  it("does nothing in the daytime or while busy, but starts with an empty queue", async () => {
     expect(await schedulerTick(deps({ now: () => at(21, 12, 0) }).all)).toBe("daytime");
     expect(await schedulerTick(deps({ isRunning: () => true }).all)).toBe("busy");
-    const empty = deps({ pending: async () => 0 });
-    expect(await schedulerTick(empty.all)).toBe("nothing-queued");
-    expect(empty.remembered()).toBeNull(); // a list sent later tonight still runs
+    const empty = deps(); // the security lane gives it work even with nothing queued
+    expect(await schedulerTick(empty.all)).toBe("started");
+    expect(empty.remembered()).toBe("2026-12-21");
   });
 
   it("startScheduler ticks now and on the interval, and reports errors", async () => {
     const d = deps();
     const errors: unknown[] = [];
-    const handle = startScheduler({ ...d.all, pending: async () => { throw new Error("queue unreadable"); } }, (e) => errors.push(e), 10);
+    const broken: NightMemory = { get: async () => { throw new Error("state unreadable"); }, set: async () => undefined };
+    const handle = startScheduler({ ...d.all, memory: broken }, (e) => errors.push(e), 10);
     await new Promise((resolve) => setTimeout(resolve, 60));
     handle.stop();
     expect(errors.length).toBeGreaterThanOrEqual(2);
@@ -84,6 +94,93 @@ describe("schedulerTick", () => {
     await new Promise((resolve) => setTimeout(resolve, 40));
     second.stop();
     expect(ok.launches).toHaveLength(1);
+  });
+});
+
+describe("pickSecurityLaneRepo", () => {
+  const repos = [
+    { name: "plain-a", sonarProjectKey: "", securityLane: false },
+    { name: "lane-a", sonarProjectKey: "", securityLane: true },
+    { name: "lane-b", sonarProjectKey: "key-b", securityLane: true },
+    { name: "sonar-a", sonarProjectKey: "key-a", securityLane: false },
+  ];
+
+  it("picks security-lane repos first, then other repos with a sonar project, rotating", () => {
+    expect(pickSecurityLaneRepo(repos, 0, 0, 12)).toEqual({ name: "lane-a", nextRotation: 1 });
+    expect(pickSecurityLaneRepo(repos, 1, 0, 12)).toEqual({ name: "lane-b", nextRotation: 2 });
+    expect(pickSecurityLaneRepo(repos, 2, 0, 12)).toEqual({ name: "sonar-a", nextRotation: 3 });
+    expect(pickSecurityLaneRepo(repos, 3, 0, 12)).toEqual({ name: "lane-a", nextRotation: 4 }); // wraps around
+  });
+
+  it("stops once the night's cap is reached, and returns null with nothing to pick", () => {
+    expect(pickSecurityLaneRepo(repos, 0, 12, 12)).toBeNull();
+    expect(pickSecurityLaneRepo([{ name: "plain", sonarProjectKey: "", securityLane: false }], 0, 0, 12)).toBeNull();
+  });
+});
+
+describe("morningReportTick", () => {
+  const at09 = { hours: 9, minutes: 0 };
+
+  function reportDeps(overrides: Partial<MorningReportDeps> = {}) {
+    let remembered: string | null = null;
+    let nightKey: string | null = "2026-12-21";
+    let sent = 0;
+    const memory: NightMemory = { get: async () => remembered, set: async (key) => void (remembered = key) };
+    const nightMemory: NightMemory = { get: async () => nightKey, set: async (key) => void (nightKey = key) };
+    const all: MorningReportDeps = {
+      now: () => at(22, 9, 0),
+      at: at09,
+      memory,
+      nightMemory,
+      send: async () => void sent++,
+      ...overrides,
+    };
+    return { all, sent: () => sent, remembered: () => remembered, setNightKey: (k: string | null) => { nightKey = k; } };
+  }
+
+  it("waits until the report time, then sends once per day", async () => {
+    const early = reportDeps({ now: () => at(22, 8, 59) });
+    expect(await morningReportTick(early.all)).toBe("waiting");
+    expect(early.sent()).toBe(0);
+
+    const d = reportDeps();
+    expect(await morningReportTick(d.all)).toBe("sent");
+    expect(d.sent()).toBe(1);
+    expect(await morningReportTick(d.all)).toBe("already-sent");
+    expect(d.sent()).toBe(1);
+  });
+
+  it("never sends at 21:00 in the evening", async () => {
+    const evening = reportDeps({ now: () => at(22, 21, 0) });
+    expect(await morningReportTick(evening.all)).toBe("waiting");
+    expect(evening.sent()).toBe(0);
+  });
+
+  it("sends at 10:30 if report was missed, and sends exactly once", async () => {
+    const d = reportDeps({ now: () => at(22, 10, 30) });
+    expect(await morningReportTick(d.all)).toBe("sent");
+    expect(d.sent()).toBe(1);
+    expect(await morningReportTick(d.all)).toBe("already-sent");
+    expect(d.sent()).toBe(1);
+  });
+
+  it("does not send if no night has run since the last report", async () => {
+    const d = reportDeps();
+    d.setNightKey(null);
+    expect(await morningReportTick(d.all)).toBe("already-sent");
+    expect(d.sent()).toBe(0);
+  });
+});
+
+describe("PyKeyValueState", () => {
+  it("stores several keys in one file", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "nightlist-sec-"));
+    const state = new PyKeyValueState(join(dir, "state", "security_lane.json"));
+    expect(await state.get("rotation")).toBeNull();
+    await state.set("rotation", 3);
+    await state.set("count.2026-12-21", 2);
+    expect(await state.get("rotation")).toBe(3);
+    expect(await state.get("count.2026-12-21")).toBe(2);
   });
 });
 

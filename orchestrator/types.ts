@@ -1,10 +1,11 @@
 // Shapes shared across the orchestrator. They mirror what the Python CLIs print.
 
 export type TaskStatus = "queued" | "running" | "built" | "pr_opened" | "done" | "failed" | "carried";
-/** The checkpoint: the last step that finished. */
-export type TaskStep = "worktree" | "tirion" | "built" | "pr_opened";
+/** The checkpoint: the last step that finished. `gate_waiting` is set once the Gatekeeper starts
+ * polling the SonarQube quality gate; `gate_passed` only once the gate actually came back OK. */
+export type TaskStep = "worktree" | "tirion" | "built" | "pr_opened" | "gate_waiting" | "gate_passed";
 
-export const STEP_ORDER: readonly TaskStep[] = ["worktree", "tirion", "built", "pr_opened"];
+export const STEP_ORDER: readonly TaskStep[] = ["worktree", "tirion", "built", "pr_opened", "gate_waiting", "gate_passed"];
 export const IN_FLIGHT: readonly TaskStatus[] = ["running", "built", "pr_opened"];
 
 /** True when `step` is at or past `target`: the work for `target` is already done. */
@@ -17,6 +18,13 @@ export interface NewTask {
   repo: string;
   title: string;
   details: string;
+  /** "user" (the default) or "security": a task the security lane queued from a SonarQube finding. */
+  lane?: "user" | "security";
+  /** Where a security-lane task came from ("sonar") and the finding it fixes. */
+  source?: string;
+  rule?: string;
+  file?: string;
+  line?: number | null;
 }
 
 export interface Task extends NewTask {
@@ -30,6 +38,9 @@ export interface Task extends NewTask {
   pr_url?: string;
   pr_number?: string | number;
   summary?: string;
+  provider?: string;
+  /** SonarQube quality gate outcome, in plain words: "passed", "no SonarQube project", "not analysed in time". */
+  gate?: string;
   added_at?: string;
   updated_at?: string;
 }
@@ -55,6 +66,8 @@ export interface MarkPatch {
   prNumber?: string | number;
   reason?: string;
   summary?: string;
+  provider?: string;
+  gate?: string;
 }
 
 /** The task queue (nightlist/queue.py). */
@@ -76,6 +89,28 @@ export interface RequeueResult {
 /** The run log (nightlist/log.py). Logging never throws. */
 export interface RunLog {
   log(agent: string, message: string, task?: string): Promise<void>;
+}
+
+/** The SonarQube Cloud quality gate for a pull request (nightlist/sonar.py). */
+export interface SonarGateResult {
+  status: "OK" | "ERROR" | "NONE" | "PENDING";
+  conditions: unknown[];
+}
+
+export interface SonarIssue {
+  rule: string;
+  severity: string;
+  file: string;
+  line: number | null;
+  message: string;
+}
+
+/** SonarQube Cloud queries the Gatekeeper and the security lane make (nightlist/sonar.py). */
+export interface SonarOps {
+  gate(project: string, pr: string | number): Promise<SonarGateResult>;
+  prIssues(project: string, pr: string | number): Promise<SonarIssue[]>;
+  /** Open VULNERABILITY issues and TO_REVIEW hotspots on the main branch, most severe first. */
+  backlog(project: string, limit: number): Promise<SonarIssue[]>;
 }
 
 export interface WorktreeInfo {
@@ -103,4 +138,17 @@ export interface GitOps {
   createWorktree(repo: string, taskId: string): Promise<WorktreeInfo>;
   commit(worktree: string, message: string, base?: string): Promise<CommitInfo>;
   publish(repo: string, taskId: string, title: string, body: string): Promise<PrInfo>;
+  changedFiles(worktree: string): Promise<string[]>;
+  diffStat(worktree: string, base: string): Promise<{ total: number }>;
+  revertFile(worktree: string, path: string): Promise<void>;
+  /** Takes a draft PR out of draft (`gh pr ready`); the morning report's Approve button. */
+  markReady(repo: string, prNumber: string | number): Promise<void>;
+}
+
+/** One line of `nightlist/log.py`'s events.jsonl. */
+export interface LogEvent {
+  ts: string;
+  agent: string;
+  task: string | null;
+  message: string;
 }

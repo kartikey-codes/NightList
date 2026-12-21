@@ -18,7 +18,7 @@ import {
 import { Crash, builderStep, gatekeeperStep, oneLine, planner, reporter } from "./agents.ts";
 import type { CrewDeps } from "./agents.ts";
 import { IN_FLIGHT } from "./types.ts";
-import type { Task } from "./types.ts";
+import type { NewTask, Task } from "./types.ts";
 
 export interface NightState {
   running: boolean;
@@ -41,6 +41,16 @@ export interface NightOptions {
   /** Logged as the reason when `resume` found nothing in flight. */
   resume?: boolean;
   now?: () => Date;
+  /** The night keeps pulling security-lane work until at least this many hours have passed. Default 6. */
+  minNightHours?: number;
+  /** The next security-lane task to queue, or null once there is nothing left to pull. */
+  pullSecurityWork?: () => Promise<NewTask | null>;
+  /** How long to wait between idle checks once there is nothing queued or left to pull. Default 10 minutes. */
+  idleWaitMs?: number;
+  /** Injectable for tests, so the idle wait does not really sleep. */
+  sleep?: (ms: number) => Promise<void>;
+  /** Sent once per night, formatted like "09:00", for the short end-of-run message. */
+  morningReportAt?: string;
 }
 
 export interface NightResult {
@@ -81,7 +91,8 @@ export async function runTask(deps: CrewDeps, task: Task): Promise<Task> {
     }
     const done = await deps.store.mark(task.id, { status: "done" });
     await say("supervisor", `done: ${done.pr_url}`);
-    await tell(`\u2705 ${done.repo}: ${done.title}\n${done.pr_url ?? ""}`);
+    const gateInfo = done.gate ? ` (done, ${done.gate === "passed" ? "gate passed" : done.gate})` : "";
+    await tell(`\u2705 ${done.repo}: ${done.title}${gateInfo}\n${done.pr_url ?? ""}`.trim());
     return done;
   } catch (error) {
     if (error instanceof Crash) throw error;
@@ -118,18 +129,50 @@ function crewTools(deps: CrewDeps, options: NightOptions, ctx: RunContext): Tool
       inputSchema: { count: "string" },
       execute: async () => {
         const results: Array<{ id: string; status: string }> = [];
-        const total = ctx.order.length;
-        try {
-          for (const [index, planned] of ctx.order.entries()) {
+        const cbFailures = parseInt(process.env.CIRCUIT_BREAKER_FAILURES ?? "3", 10);
+        let consecutiveFailures = 0;
+        let circuitBroken = false;
+        let stoppedForNight = false;
+
+        const runOrder = async (order: Task[]): Promise<void> => {
+          const total = order.length;
+          for (const [index, planned] of order.entries()) {
             const fresh = (await deps.store.get(planned.id)) ?? planned;
             if (fresh.status === "done" || fresh.status === "failed") continue;
             const resuming = IN_FLIGHT.includes(fresh.status);
+            const usageCap = parseInt(process.env.NIGHT_MAX_TIRION_RUNS ?? "40", 10);
+            if (!resuming && deps.builder.tirionLaunches !== undefined && deps.builder.tirionLaunches >= usageCap) {
+                const fallbackDisabled = process.env.TIRION_FALLBACK_PROFILE === "";
+                if (!fallbackDisabled) {
+                    deps.builder.forceFallback = true;
+                }
+                if (!options.only) {
+                    if (fallbackDisabled) {
+                        const carried = await deps.store.carry("usage cap reached");
+                        await deps.log.log("supervisor", `guardrail: usage cap reached: carried ${carried.length} task(s) over`);
+                    } else {
+                        await deps.log.log("supervisor", "guardrail: usage cap reached, forcing the fallback profile for new tasks");
+                    }
+                }
+                if (fallbackDisabled) {
+                    stoppedForNight = true;
+                    return;
+                }
+            }
+            if (!resuming && circuitBroken) {
+                if (!options.only) {
+                    await deps.store.carry(`circuit breaker: ${cbFailures} failures in a row`);
+                }
+                stoppedForNight = true;
+                return;
+            }
             if (!resuming && options.shouldStop?.()) {
               if (!options.only) {
                 const carried = await deps.store.carry("the night ended (stop time) before this task started");
                 await deps.log.log("supervisor", `stop time reached: carried ${carried.length} task(s) over`);
               }
-              break;
+              stoppedForNight = true;
+              return;
             }
             if (resuming) {
               await deps.log.log("supervisor", `picked up again at task ${index + 1} of ${total}, step ${fresh.step ?? "start"}`, fresh.id);
@@ -139,6 +182,44 @@ function crewTools(deps: CrewDeps, options: NightOptions, ctx: RunContext): Tool
             state.finished += 1;
             state.current = null;
             results.push({ id: finished.id, status: finished.status });
+            consecutiveFailures = finished.status === "failed" ? consecutiveFailures + 1 : 0;
+            if (!circuitBroken && consecutiveFailures >= cbFailures) {
+              circuitBroken = true;
+              await deps.log.log("supervisor", `guardrail: circuit breaker after ${consecutiveFailures} failures in a row`);
+              await deps.notify(`\u26a0\ufe0f Circuit breaker: ${consecutiveFailures} failures in a row. No new tasks will start tonight.`).catch(() => undefined);
+            }
+          }
+        };
+
+        try {
+          await runOrder(ctx.order);
+          // The queue ran dry before MIN_NIGHT_HOURS: the security lane gives the night more to do.
+          const minMs = (options.minNightHours ?? 0) * 3_600_000;
+          const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+          const startedAt = state.startedAt ?? now();
+          let lastIdleHour = -1;
+          while (!options.only && !stoppedForNight && !options.shouldStop?.() && now().getTime() - startedAt.getTime() < minMs) {
+            const queued = (await deps.store.list()).filter((task) => task.status === "queued");
+            if (queued.length) {
+              const more = (await planner(deps)).filter((task) => task.status === "queued");
+              if (!more.length) break;
+              await runOrder(more);
+              continue;
+            }
+            const pulled = options.pullSecurityWork ? await options.pullSecurityWork() : null;
+            if (pulled) {
+              const { added } = await deps.store.add([pulled]);
+              if (added.length) await deps.log.log("planner", `security lane: queued ${pulled.repo}: ${pulled.title}`);
+              continue;
+            } else {
+              break;
+            }
+            const elapsedHours = Math.floor((now().getTime() - startedAt.getTime()) / 3_600_000);
+            if (elapsedHours !== lastIdleHour) {
+              lastIdleHour = elapsedHours;
+              await deps.log.log("supervisor", "idle, nothing left to do");
+            }
+            await sleep(options.idleWaitMs ?? 600_000);
           }
         } catch (error) {
           if (error instanceof Crash) ctx.crash = error;
@@ -188,6 +269,10 @@ export async function runNight(deps: CrewDeps, options: NightOptions = {}): Prom
   state.running = true;
   state.startedAt = now();
   state.finished = 0;
+  if (deps.builder) {
+    deps.builder.tirionLaunches = 0;
+    deps.builder.forceFallback = false;
+  }
   const runner = new AgentWorkflowRunner({
     runtime: new OmegaRuntime({ tools: crewTools(deps, { ...options, state }, ctx), providers: new ProviderRegistry() }),
     agents: [],
@@ -209,6 +294,9 @@ export async function runNight(deps: CrewDeps, options: NightOptions = {}): Prom
     }
     const report = String(run.output ?? "");
     await deps.notify(report).catch(() => undefined);
+    if (options.morningReportAt) {
+      await deps.notify(`\ud83c\udf19 night finished, report at ${options.morningReportAt}`).catch(() => undefined);
+    }
     return { status: run.status, order: ctx.order.map((task) => task.id), report };
   } finally {
     state.running = false;
