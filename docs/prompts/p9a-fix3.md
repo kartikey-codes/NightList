@@ -1,0 +1,6 @@
+Follow-up 3 to step 9a: two small points, the rest is done. Edit files directly with your edit tools (no helper patch scripts).
+
+1. `added_lines` in nightlist/github.py: when a normal file is replaced by a symlink (or the other way round), git prints two `diff --git` sections for one name, so every later file gets the wrong name. Two sections of one file have the same header line and follow each other: move to the next name only when the header line differs from the previous one. Also split the diff on "\n" only, not with splitlines(), because an added line can contain a form feed or another character that splitlines() treats as a line end. Real-git test: `a.py` becomes a symlink and `b.py` gets a new line; the range must belong to `b.py`.
+2. `runSecretsScan` in orchestrator/guardrails.ts: when a later batch cannot run, a secret found in an earlier batch is dropped. A finding on an added line always blocks. With no finding, a batch that could not run is a warning. Keep "unavailable" for when no batch could run. Test it.
+
+Run only `npx vitest run tests/ts/guardrails.test.ts --maxWorkers=1` and `.venv/bin/python -m pytest -q tests/python/test_github_real_git.py`. Fix failures, and end with a 3-line summary. Do not run git commit or git push. Do not read or print .env.
