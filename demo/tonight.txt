@@ -1,0 +1,3 @@
+Add a one-line note to NOTES.md about tonight's demo
+Add a second line to NOTES.md crediting the crew
+Add a third line to NOTES.md wrapping up the night
