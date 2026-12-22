@@ -100,7 +100,7 @@ def test_parse_forks_file_errors():
 
 
 def test_load_forks_file_missing_is_empty(tmp_path):
-    parsed = forks.load_forks_file(tmp_path / "missing.yaml")
+    parsed = forks.load_forks_file(tmp_path / "missing.yaml", allowed_base=tmp_path)
     assert parsed.candidates == [] and parsed.forks == []
 
 

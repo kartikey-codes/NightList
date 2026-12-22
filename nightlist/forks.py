@@ -169,12 +169,12 @@ def load_forks_file(path: str | Path = DEFAULT_FILE, *, allowed_base: str | Path
     default base folder -- the current working directory -- that ``path`` must resolve inside.
     """
     file = Path(path)
-    if not file.is_file():
-        return ParsedForksFile(candidates=[], forks=[])
     try:
         resolved = resolve_within(file, allowed_base)
     except PathEscapesBase as exc:
         raise ForksFileError(str(exc)) from exc
+    if not resolved.is_file():
+        return ParsedForksFile(candidates=[], forks=[])
     return parse_forks_file(resolved.read_text(encoding="utf-8"))
 
 
