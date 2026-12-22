@@ -206,3 +206,215 @@
 {"ts": "2026-12-21T23:05:28Z", "agent": "workflow", "task": null, "message": "step.finished final"}
 {"ts": "2026-12-22T03:30:17Z", "agent": "reporter", "task": null, "message": "llm: unavailable, using the rule-based reporter"}
 {"ts": "2026-12-22T03:30:17Z", "agent": "reporter", "task": null, "message": "morning report: Night of Dec 22, 02:35-04:35 (2h)"}
+{"ts": "2026-12-22T12:41:57Z", "agent": "supervisor", "task": null, "message": "bot is up; the night run starts at 18:20"}
+{"ts": "2026-12-22T12:46:29Z", "agent": "intake", "task": null, "message": "parsed 2 task(s): 2 new, 0 already known, 0 unclear"}
+{"ts": "2026-12-22T12:47:27Z", "agent": "intake", "task": null, "message": "parsed 3 task(s): 3 new, 0 already known, 0 unclear"}
+{"ts": "2026-12-22T12:50:27Z", "agent": "supervisor", "task": null, "message": "night run starting"}
+{"ts": "2026-12-22T12:50:28Z", "agent": "workflow", "task": null, "message": "step.started input"}
+{"ts": "2026-12-22T12:50:28Z", "agent": "workflow", "task": null, "message": "step.finished input"}
+{"ts": "2026-12-22T12:50:28Z", "agent": "workflow", "task": null, "message": "step.started plan"}
+{"ts": "2026-12-22T12:50:28Z", "agent": "planner", "task": null, "message": "planned 8 task(s): 34a79876 87045c03 7fd3fe6e 08d30d55 a6df9955 95ebe938 f09f8afd 9ac326cd"}
+{"ts": "2026-12-22T12:50:29Z", "agent": "workflow", "task": null, "message": "step.finished plan"}
+{"ts": "2026-12-22T12:50:29Z", "agent": "workflow", "task": null, "message": "step.started execute"}
+{"ts": "2026-12-22T12:50:30Z", "agent": "builder", "task": "34a79876", "message": "worktree /home/kartikey/code/targets/.worktrees/34a79876 on nightlist/34a79876 from main"}
+{"ts": "2026-12-22T12:50:30Z", "agent": "builder", "task": "34a79876", "message": "running tirion (session nl-34a79876) in /home/kartikey/code/targets/.worktrees/34a79876"}
+{"ts": "2026-12-22T12:53:10Z", "agent": "builder", "task": "34a79876", "message": "tirion ok (exit 0, session sess_32d1de48202a3398); saved /home/kartikey/code/nightlist/runs/tasks/34a79876/tirion.json"}
+{"ts": "2026-12-22T12:53:11Z", "agent": "builder", "task": "34a79876", "message": "commit 26b16d4b (1 commit(s) ahead of main)"}
+{"ts": "2026-12-22T12:53:23Z", "agent": "supervisor", "task": "34a79876", "message": "error: python github exited with code 1: git -c credential.helper=!gh auth git-credential push failed (128): fatal: unable to access 'https://github.com/kartikey-codes/portfolio.git/': Could not resolve host: github.com"}
+{"ts": "2026-12-22T12:53:30Z", "agent": "reporter", "task": "34a79876", "message": "could not send Telegram message: telegram refused the message: fetch failed"}
+{"ts": "2026-12-22T12:53:45Z", "agent": "builder", "task": "87045c03", "message": "worktree /home/kartikey/code/targets/.worktrees/87045c03 on nightlist/87045c03 from main"}
+{"ts": "2026-12-22T12:53:45Z", "agent": "builder", "task": "87045c03", "message": "running tirion (session nl-87045c03) in /home/kartikey/code/targets/.worktrees/87045c03"}
+{"ts": "2026-12-22T12:58:17Z", "agent": "builder", "task": "87045c03", "message": "tirion ok (exit 0, session sess_719c7b139f9f95e4); saved /home/kartikey/code/nightlist/runs/tasks/87045c03/tirion.json"}
+{"ts": "2026-12-22T12:58:18Z", "agent": "builder", "task": "87045c03", "message": "commit 34720a20 (1 commit(s) ahead of main)"}
+{"ts": "2026-12-22T12:58:34Z", "agent": "supervisor", "task": "87045c03", "message": "error: python github exited with code 1: gh pr create --draft failed (1): error connecting to api.github.com\ncheck your internet connection or https://githubstatus.com"}
+{"ts": "2026-12-22T12:58:45Z", "agent": "builder", "task": "7fd3fe6e", "message": "worktree /home/kartikey/code/targets/.worktrees/7fd3fe6e on nightlist/7fd3fe6e from main"}
+{"ts": "2026-12-22T12:58:46Z", "agent": "builder", "task": "7fd3fe6e", "message": "running tirion (session nl-7fd3fe6e) in /home/kartikey/code/targets/.worktrees/7fd3fe6e"}
+{"ts": "2026-12-22T13:00:46Z", "agent": "builder", "task": "7fd3fe6e", "message": "tirion ok (exit 0, session sess_9d7d2294a39a1b64); saved /home/kartikey/code/nightlist/runs/tasks/7fd3fe6e/tirion.json"}
+{"ts": "2026-12-22T13:00:47Z", "agent": "builder", "task": "7fd3fe6e", "message": "commit 1932f651 (1 commit(s) ahead of main)"}
+{"ts": "2026-12-22T13:00:56Z", "agent": "gatekeeper", "task": "7fd3fe6e", "message": "opened draft PR https://github.com/kartikey-codes/scan-sum/pull/1"}
+{"ts": "2026-12-22T13:01:59Z", "agent": "gatekeeper", "task": "7fd3fe6e", "message": "gate passed"}
+{"ts": "2026-12-22T13:02:00Z", "agent": "supervisor", "task": "7fd3fe6e", "message": "done: https://github.com/kartikey-codes/scan-sum/pull/1"}
+{"ts": "2026-12-22T13:02:34Z", "agent": "builder", "task": "08d30d55", "message": "worktree /home/kartikey/code/targets/.worktrees/08d30d55 on nightlist/08d30d55 from main"}
+{"ts": "2026-12-22T13:02:36Z", "agent": "builder", "task": "08d30d55", "message": "running tirion (session nl-08d30d55) in /home/kartikey/code/targets/.worktrees/08d30d55"}
+{"ts": "2026-12-22T13:04:43Z", "agent": "builder", "task": "08d30d55", "message": "tirion ok (exit 0, session sess_b4ed8e54150d17f8); saved /home/kartikey/code/nightlist/runs/tasks/08d30d55/tirion.json"}
+{"ts": "2026-12-22T13:04:43Z", "agent": "builder", "task": "08d30d55", "message": "commit f0668429 (1 commit(s) ahead of main)"}
+{"ts": "2026-12-22T13:04:51Z", "agent": "gatekeeper", "task": "08d30d55", "message": "opened draft PR https://github.com/kartikey-codes/MFCWEB/pull/1"}
+{"ts": "2026-12-22T13:05:52Z", "agent": "gatekeeper", "task": "08d30d55", "message": "gate passed"}
+{"ts": "2026-12-22T13:05:53Z", "agent": "supervisor", "task": "08d30d55", "message": "done: https://github.com/kartikey-codes/MFCWEB/pull/1"}
+{"ts": "2026-12-22T13:06:09Z", "agent": "builder", "task": "a6df9955", "message": "worktree /home/kartikey/code/targets/.worktrees/a6df9955 on nightlist/a6df9955 from main"}
+{"ts": "2026-12-22T13:06:15Z", "agent": "builder", "task": "a6df9955", "message": "running tirion (session nl-a6df9955) in /home/kartikey/code/targets/.worktrees/a6df9955"}
+{"ts": "2026-12-22T13:09:08Z", "agent": "builder", "task": "a6df9955", "message": "tirion ok (exit 0, session sess_42e5af80ae8ffa6f); saved /home/kartikey/code/nightlist/runs/tasks/a6df9955/tirion.json"}
+{"ts": "2026-12-22T13:09:09Z", "agent": "builder", "task": "a6df9955", "message": "commit 71a9f1e3 (1 commit(s) ahead of main)"}
+{"ts": "2026-12-22T13:09:16Z", "agent": "gatekeeper", "task": "a6df9955", "message": "opened draft PR https://github.com/kartikey-codes/DEMOPORTFOLIO/pull/1"}
+{"ts": "2026-12-22T13:10:18Z", "agent": "gatekeeper", "task": "a6df9955", "message": "gate passed"}
+{"ts": "2026-12-22T13:10:18Z", "agent": "supervisor", "task": "a6df9955", "message": "done: https://github.com/kartikey-codes/DEMOPORTFOLIO/pull/1"}
+{"ts": "2026-12-22T13:10:19Z", "agent": "builder", "task": "95ebe938", "message": "running tirion (session nl-95ebe938) in /home/kartikey/code/targets/.worktrees/95ebe938"}
+{"ts": "2026-12-22T13:16:39Z", "agent": "builder", "task": "95ebe938", "message": "tirion failed after 2 resumes (exit 1, session sess_74fd479f436a7c4e); saved /home/kartikey/code/nightlist/runs/tasks/95ebe938/tirion.json; error: tirion exited with 1: warning: stopped early because the model did not produce a usable result after retrying. Completion recovery stopped: the check still fails after one request, with no file changed since. The check `PYTHONPATH=src python3 -m pytest -q` still fails, continue it in the session with `tirion --resume sess_74fd479f436a7c4e`"}
+{"ts": "2026-12-22T13:16:39Z", "agent": "supervisor", "task": "95ebe938", "message": "failed: tirion failed: tirion exited with 1: warning: stopped early because the model did not produce a usable result after retrying. Completion recovery stopped: the check still fails after one request, with no file changed since. The check `PYTHONPATH=src python3 -m pytest -q` still fails, continue it in the session wi…"}
+{"ts": "2026-12-22T13:16:40Z", "agent": "gatekeeper", "task": "f09f8afd", "message": "PR already opened: https://github.com/kartikey-codes/NightList/pull/2"}
+{"ts": "2026-12-22T13:16:41Z", "agent": "gatekeeper", "task": "f09f8afd", "message": "gate passed"}
+{"ts": "2026-12-22T13:16:41Z", "agent": "supervisor", "task": "f09f8afd", "message": "done: https://github.com/kartikey-codes/NightList/pull/2"}
+{"ts": "2026-12-22T13:16:43Z", "agent": "builder", "task": "9ac326cd", "message": "worktree /home/kartikey/code/targets/.worktrees/9ac326cd on nightlist/9ac326cd from master"}
+{"ts": "2026-12-22T13:16:43Z", "agent": "builder", "task": "9ac326cd", "message": "running tirion (session nl-9ac326cd) in /home/kartikey/code/targets/.worktrees/9ac326cd"}
+{"ts": "2026-12-22T13:18:18Z", "agent": "builder", "task": "9ac326cd", "message": "tirion ok (exit 0, session sess_636f00eb713d76c3); saved /home/kartikey/code/nightlist/runs/tasks/9ac326cd/tirion.json"}
+{"ts": "2026-12-22T13:18:18Z", "agent": "builder", "task": "9ac326cd", "message": "commit f2114a64 (1 commit(s) ahead of master)"}
+{"ts": "2026-12-22T13:18:26Z", "agent": "gatekeeper", "task": "9ac326cd", "message": "opened draft PR https://github.com/kartikey-codes/MedTalkAI/pull/1"}
+{"ts": "2026-12-22T13:19:27Z", "agent": "gatekeeper", "task": "9ac326cd", "message": "gate passed"}
+{"ts": "2026-12-22T13:19:27Z", "agent": "supervisor", "task": "9ac326cd", "message": "done: https://github.com/kartikey-codes/MedTalkAI/pull/1"}
+{"ts": "2026-12-22T13:19:31Z", "agent": "reporter", "task": "9ac326cd", "message": "could not send Telegram message: telegram refused the message: fetch failed"}
+{"ts": "2026-12-22T13:19:32Z", "agent": "planner", "task": null, "message": "security lane: queued MFCWEB: Fix Web:S5725 in alumniboard.html:40"}
+{"ts": "2026-12-22T13:19:33Z", "agent": "planner", "task": null, "message": "planned 3 task(s): ca0dbb06 34a79876 87045c03"}
+{"ts": "2026-12-22T13:19:35Z", "agent": "builder", "task": "ca0dbb06", "message": "worktree /home/kartikey/code/targets/.worktrees/ca0dbb06 on nightlist/ca0dbb06 from main"}
+{"ts": "2026-12-22T13:19:35Z", "agent": "builder", "task": "ca0dbb06", "message": "running tirion (session nl-ca0dbb06) in /home/kartikey/code/targets/.worktrees/ca0dbb06"}
+{"ts": "2026-12-22T13:27:51Z", "agent": "builder", "task": "ca0dbb06", "message": "tirion ok (exit 0, session sess_b416ad12f9dff436); saved /home/kartikey/code/nightlist/runs/tasks/ca0dbb06/tirion.json"}
+{"ts": "2026-12-22T13:27:51Z", "agent": "builder", "task": "ca0dbb06", "message": "commit bd433630 (1 commit(s) ahead of main)"}
+{"ts": "2026-12-22T13:27:58Z", "agent": "gatekeeper", "task": "ca0dbb06", "message": "opened draft PR https://github.com/kartikey-codes/MFCWEB/pull/2"}
+{"ts": "2026-12-22T13:28:59Z", "agent": "gatekeeper", "task": "ca0dbb06", "message": "gate passed"}
+{"ts": "2026-12-22T13:29:00Z", "agent": "supervisor", "task": "ca0dbb06", "message": "done: https://github.com/kartikey-codes/MFCWEB/pull/2"}
+{"ts": "2026-12-22T13:29:02Z", "agent": "planner", "task": null, "message": "security lane: queued portfolio: Fix Web:S5725 in about.html:10"}
+{"ts": "2026-12-22T13:29:02Z", "agent": "planner", "task": null, "message": "planned 3 task(s): b273ff1d 34a79876 87045c03"}
+{"ts": "2026-12-22T13:29:07Z", "agent": "builder", "task": "b273ff1d", "message": "worktree /home/kartikey/code/targets/.worktrees/b273ff1d on nightlist/b273ff1d from main"}
+{"ts": "2026-12-22T13:29:07Z", "agent": "builder", "task": "b273ff1d", "message": "running tirion (session nl-b273ff1d) in /home/kartikey/code/targets/.worktrees/b273ff1d"}
+{"ts": "2026-12-22T13:46:14Z", "agent": "supervisor", "task": null, "message": "bot is up; the night run starts at 18:20"}
+{"ts": "2026-12-22T13:46:15Z", "agent": "supervisor", "task": null, "message": "resuming from checkpoints"}
+{"ts": "2026-12-22T13:46:15Z", "agent": "workflow", "task": null, "message": "step.started input"}
+{"ts": "2026-12-22T13:46:15Z", "agent": "workflow", "task": null, "message": "step.finished input"}
+{"ts": "2026-12-22T13:46:15Z", "agent": "workflow", "task": null, "message": "step.started plan"}
+{"ts": "2026-12-22T13:46:15Z", "agent": "planner", "task": null, "message": "planned 3 task(s): b273ff1d 34a79876 87045c03"}
+{"ts": "2026-12-22T13:46:15Z", "agent": "workflow", "task": null, "message": "step.finished plan"}
+{"ts": "2026-12-22T13:46:16Z", "agent": "workflow", "task": null, "message": "step.started execute"}
+{"ts": "2026-12-22T13:46:16Z", "agent": "supervisor", "task": "b273ff1d", "message": "picked up again at task 1 of 3, step worktree"}
+{"ts": "2026-12-22T13:46:16Z", "agent": "builder", "task": "b273ff1d", "message": "running tirion (session nl-b273ff1d) in /home/kartikey/code/targets/.worktrees/b273ff1d"}
+{"ts": "2026-12-22T13:47:42Z", "agent": "supervisor", "task": null, "message": "bot stopped"}
+{"ts": "2026-12-22T13:48:03Z", "agent": "supervisor", "task": null, "message": "bot is up; the night run starts at 18:20"}
+{"ts": "2026-12-22T13:48:03Z", "agent": "supervisor", "task": null, "message": "resuming from checkpoints"}
+{"ts": "2026-12-22T13:48:04Z", "agent": "workflow", "task": null, "message": "step.started input"}
+{"ts": "2026-12-22T13:48:04Z", "agent": "workflow", "task": null, "message": "step.finished input"}
+{"ts": "2026-12-22T13:48:04Z", "agent": "workflow", "task": null, "message": "step.started plan"}
+{"ts": "2026-12-22T13:48:04Z", "agent": "planner", "task": null, "message": "planned 3 task(s): b273ff1d 34a79876 87045c03"}
+{"ts": "2026-12-22T13:48:04Z", "agent": "workflow", "task": null, "message": "step.finished plan"}
+{"ts": "2026-12-22T13:48:04Z", "agent": "workflow", "task": null, "message": "step.started execute"}
+{"ts": "2026-12-22T13:48:05Z", "agent": "supervisor", "task": "b273ff1d", "message": "picked up again at task 1 of 3, step worktree"}
+{"ts": "2026-12-22T13:48:05Z", "agent": "builder", "task": "b273ff1d", "message": "running tirion (session nl-b273ff1d) in /home/kartikey/code/targets/.worktrees/b273ff1d"}
+{"ts": "2026-12-22T13:56:21Z", "agent": "builder", "task": "b273ff1d", "message": "tirion ok (exit 0, session sess_f16837f091bfbc74); saved /home/kartikey/code/nightlist/runs/tasks/b273ff1d/tirion.json"}
+{"ts": "2026-12-22T13:56:22Z", "agent": "builder", "task": "b273ff1d", "message": "commit 1a0a0c31 (1 commit(s) ahead of main)"}
+{"ts": "2026-12-22T13:56:37Z", "agent": "gatekeeper", "task": "b273ff1d", "message": "opened draft PR https://github.com/kartikey-codes/portfolio/pull/2"}
+{"ts": "2026-12-22T13:57:38Z", "agent": "gatekeeper", "task": "b273ff1d", "message": "gate passed"}
+{"ts": "2026-12-22T13:57:39Z", "agent": "supervisor", "task": "b273ff1d", "message": "done: https://github.com/kartikey-codes/portfolio/pull/2"}
+{"ts": "2026-12-22T13:57:45Z", "agent": "gatekeeper", "task": "34a79876", "message": "opened draft PR https://github.com/kartikey-codes/portfolio/pull/3"}
+{"ts": "2026-12-22T13:58:48Z", "agent": "gatekeeper", "task": "34a79876", "message": "gate passed"}
+{"ts": "2026-12-22T13:58:48Z", "agent": "supervisor", "task": "34a79876", "message": "done: https://github.com/kartikey-codes/portfolio/pull/3"}
+{"ts": "2026-12-22T13:59:01Z", "agent": "gatekeeper", "task": "87045c03", "message": "opened draft PR https://github.com/kartikey-codes/college-eateries/pull/3"}
+{"ts": "2026-12-22T14:00:04Z", "agent": "gatekeeper", "task": "87045c03", "message": "college-eateries: Add form validation to login and signup pages - gate failed, sent 8 findings back to Tirion (round 1/2)"}
+{"ts": "2026-12-22T14:05:47Z", "agent": "gatekeeper", "task": "87045c03", "message": "college-eateries: Add form validation to login and signup pages - gate failed, sent 8 findings back to Tirion (round 2/2)"}
+{"ts": "2026-12-22T14:11:57Z", "agent": "supervisor", "task": "87045c03", "message": "failed: quality gate failed after 2 fix rounds: Web:InputWithoutLabelCheck"}
+{"ts": "2026-12-22T14:12:03Z", "agent": "planner", "task": null, "message": "security lane: queued NightList: Fix pythonsecurity:S8707 in nightlist/forks.py:169"}
+{"ts": "2026-12-22T14:12:03Z", "agent": "planner", "task": null, "message": "planned 1 task(s): 28a50660"}
+{"ts": "2026-12-22T14:12:06Z", "agent": "builder", "task": "28a50660", "message": "worktree /home/kartikey/code/targets/.worktrees/28a50660 on nightlist/28a50660 from main"}
+{"ts": "2026-12-22T14:12:06Z", "agent": "builder", "task": "28a50660", "message": "running tirion (session nl-28a50660) in /home/kartikey/code/targets/.worktrees/28a50660"}
+{"ts": "2026-12-22T14:17:56Z", "agent": "builder", "task": "28a50660", "message": "tirion ok (exit 0, session sess_8836ccc65409abd5); saved /home/kartikey/code/nightlist/runs/tasks/28a50660/tirion.json"}
+{"ts": "2026-12-22T14:17:57Z", "agent": "builder", "task": "28a50660", "message": "commit 55b340ac (1 commit(s) ahead of main)"}
+{"ts": "2026-12-22T14:18:04Z", "agent": "gatekeeper", "task": "28a50660", "message": "opened draft PR https://github.com/kartikey-codes/NightList/pull/4"}
+{"ts": "2026-12-22T14:22:08Z", "agent": "gatekeeper", "task": "28a50660", "message": "gate passed"}
+{"ts": "2026-12-22T14:22:08Z", "agent": "supervisor", "task": "28a50660", "message": "done: https://github.com/kartikey-codes/NightList/pull/4"}
+{"ts": "2026-12-22T14:22:17Z", "agent": "planner", "task": null, "message": "security lane: queued college-eateries: Fix Web:S5725 in eaterysignup.html:10"}
+{"ts": "2026-12-22T14:22:17Z", "agent": "planner", "task": null, "message": "planned 1 task(s): 3f1cc659"}
+{"ts": "2026-12-22T14:22:19Z", "agent": "builder", "task": "3f1cc659", "message": "worktree /home/kartikey/code/targets/.worktrees/3f1cc659 on nightlist/3f1cc659 from main"}
+{"ts": "2026-12-22T14:22:19Z", "agent": "builder", "task": "3f1cc659", "message": "running tirion (session nl-3f1cc659) in /home/kartikey/code/targets/.worktrees/3f1cc659"}
+{"ts": "2026-12-22T14:24:05Z", "agent": "builder", "task": "3f1cc659", "message": "tirion ok (exit 0, session sess_62b6d33069be55d1); saved /home/kartikey/code/nightlist/runs/tasks/3f1cc659/tirion.json"}
+{"ts": "2026-12-22T14:24:05Z", "agent": "builder", "task": "3f1cc659", "message": "commit 11cb7f86 (1 commit(s) ahead of main)"}
+{"ts": "2026-12-22T14:24:12Z", "agent": "gatekeeper", "task": "3f1cc659", "message": "opened draft PR https://github.com/kartikey-codes/college-eateries/pull/4"}
+{"ts": "2026-12-22T14:25:13Z", "agent": "gatekeeper", "task": "3f1cc659", "message": "gate passed"}
+{"ts": "2026-12-22T14:25:13Z", "agent": "supervisor", "task": "3f1cc659", "message": "done: https://github.com/kartikey-codes/college-eateries/pull/4"}
+{"ts": "2026-12-22T14:25:17Z", "agent": "planner", "task": null, "message": "security lane: queued FTPdemo: Fix php:S5332 in ftpupload/upload.php:12"}
+{"ts": "2026-12-22T14:25:17Z", "agent": "planner", "task": null, "message": "planned 1 task(s): 5d831836"}
+{"ts": "2026-12-22T14:25:18Z", "agent": "builder", "task": "5d831836", "message": "worktree /home/kartikey/code/targets/.worktrees/5d831836 on nightlist/5d831836 from main"}
+{"ts": "2026-12-22T14:25:19Z", "agent": "builder", "task": "5d831836", "message": "running tirion (session nl-5d831836) in /home/kartikey/code/targets/.worktrees/5d831836"}
+{"ts": "2026-12-22T14:26:17Z", "agent": "builder", "task": "5d831836", "message": "tirion ok (exit 0, session sess_da5f792a7df8a171); saved /home/kartikey/code/nightlist/runs/tasks/5d831836/tirion.json"}
+{"ts": "2026-12-22T14:26:17Z", "agent": "builder", "task": "5d831836", "message": "commit 3c71fb11 (1 commit(s) ahead of main)"}
+{"ts": "2026-12-22T14:26:24Z", "agent": "gatekeeper", "task": "5d831836", "message": "opened draft PR https://github.com/kartikey-codes/FTPdemo/pull/53"}
+{"ts": "2026-12-22T14:27:25Z", "agent": "gatekeeper", "task": "5d831836", "message": "gate passed"}
+{"ts": "2026-12-22T14:27:25Z", "agent": "supervisor", "task": "5d831836", "message": "done: https://github.com/kartikey-codes/FTPdemo/pull/53"}
+{"ts": "2026-12-22T14:27:26Z", "agent": "supervisor", "task": null, "message": "idle, nothing left to do (39 min into the night)"}
+{"ts": "2026-12-22T14:37:27Z", "agent": "supervisor", "task": null, "message": "idle, nothing left to do (49 min into the night)"}
+{"ts": "2026-12-22T14:57:28Z", "agent": "supervisor", "task": null, "message": "idle, nothing left to do (69 min into the night)"}
+{"ts": "2026-12-22T15:07:28Z", "agent": "supervisor", "task": null, "message": "idle, nothing left to do (79 min into the night)"}
+{"ts": "2026-12-22T15:27:29Z", "agent": "supervisor", "task": null, "message": "idle, nothing left to do (99 min into the night)"}
+{"ts": "2026-12-22T15:37:30Z", "agent": "supervisor", "task": null, "message": "idle, nothing left to do (109 min into the night)"}
+{"ts": "2026-12-22T15:57:31Z", "agent": "supervisor", "task": null, "message": "idle, nothing left to do (129 min into the night)"}
+{"ts": "2026-12-22T16:07:32Z", "agent": "supervisor", "task": null, "message": "idle, nothing left to do (139 min into the night)"}
+{"ts": "2026-12-22T16:27:33Z", "agent": "supervisor", "task": null, "message": "idle, nothing left to do (159 min into the night)"}
+{"ts": "2026-12-22T16:37:33Z", "agent": "supervisor", "task": null, "message": "idle, nothing left to do (169 min into the night)"}
+{"ts": "2026-12-22T16:57:34Z", "agent": "supervisor", "task": null, "message": "idle, nothing left to do (189 min into the night)"}
+{"ts": "2026-12-22T17:07:35Z", "agent": "supervisor", "task": null, "message": "idle, nothing left to do (199 min into the night)"}
+{"ts": "2026-12-22T17:27:36Z", "agent": "supervisor", "task": null, "message": "idle, nothing left to do (219 min into the night)"}
+{"ts": "2026-12-22T17:37:37Z", "agent": "supervisor", "task": null, "message": "idle, nothing left to do (229 min into the night)"}
+{"ts": "2026-12-22T17:57:39Z", "agent": "supervisor", "task": null, "message": "idle, nothing left to do (249 min into the night)"}
+{"ts": "2026-12-22T18:07:40Z", "agent": "supervisor", "task": null, "message": "idle, nothing left to do (259 min into the night)"}
+{"ts": "2026-12-22T18:27:41Z", "agent": "supervisor", "task": null, "message": "idle, nothing left to do (279 min into the night)"}
+{"ts": "2026-12-22T18:37:44Z", "agent": "planner", "task": null, "message": "security lane: queued Insurace-provider-Merged: Fix docker:S6471 in .devcontainer/Dockerfile:5"}
+{"ts": "2026-12-22T18:37:45Z", "agent": "planner", "task": null, "message": "planned 1 task(s): 3dcd596a"}
+{"ts": "2026-12-22T18:37:47Z", "agent": "builder", "task": "3dcd596a", "message": "worktree /home/kartikey/code/targets/.worktrees/3dcd596a on nightlist/3dcd596a from main"}
+{"ts": "2026-12-22T18:37:48Z", "agent": "builder", "task": "3dcd596a", "message": "running tirion (session nl-3dcd596a) in /home/kartikey/code/targets/.worktrees/3dcd596a"}
+{"ts": "2026-12-22T18:40:48Z", "agent": "builder", "task": "3dcd596a", "message": "tirion ok (exit 0, session sess_3d2c1cc4b3c0ed81); saved /home/kartikey/code/nightlist/runs/tasks/3dcd596a/tirion.json"}
+{"ts": "2026-12-22T18:40:49Z", "agent": "builder", "task": "3dcd596a", "message": "commit 6fa09fb5 (1 commit(s) ahead of main)"}
+{"ts": "2026-12-22T18:40:59Z", "agent": "gatekeeper", "task": "3dcd596a", "message": "opened draft PR https://github.com/kartikey-codes/Insurace-provider-Merged/pull/1"}
+{"ts": "2026-12-22T18:42:01Z", "agent": "gatekeeper", "task": "3dcd596a", "message": "gate passed"}
+{"ts": "2026-12-22T18:42:01Z", "agent": "supervisor", "task": "3dcd596a", "message": "done: https://github.com/kartikey-codes/Insurace-provider-Merged/pull/1"}
+{"ts": "2026-12-22T18:42:07Z", "agent": "planner", "task": null, "message": "security lane: queued MFCWEB: Fix Web:S5725 in alumniboard.html:70"}
+{"ts": "2026-12-22T18:42:07Z", "agent": "planner", "task": null, "message": "planned 1 task(s): 778848af"}
+{"ts": "2026-12-22T18:42:09Z", "agent": "builder", "task": "778848af", "message": "worktree /home/kartikey/code/targets/.worktrees/778848af on nightlist/778848af from main"}
+{"ts": "2026-12-22T18:42:10Z", "agent": "builder", "task": "778848af", "message": "running tirion (session nl-778848af) in /home/kartikey/code/targets/.worktrees/778848af"}
+{"ts": "2026-12-22T18:47:06Z", "agent": "builder", "task": "778848af", "message": "tirion ok (exit 0, session sess_015323d5d07bc476); saved /home/kartikey/code/nightlist/runs/tasks/778848af/tirion.json"}
+{"ts": "2026-12-22T18:47:06Z", "agent": "builder", "task": "778848af", "message": "commit 50395cea (1 commit(s) ahead of main)"}
+{"ts": "2026-12-22T18:47:15Z", "agent": "gatekeeper", "task": "778848af", "message": "opened draft PR https://github.com/kartikey-codes/MFCWEB/pull/3"}
+{"ts": "2026-12-22T18:48:17Z", "agent": "gatekeeper", "task": "778848af", "message": "gate passed"}
+{"ts": "2026-12-22T18:48:17Z", "agent": "supervisor", "task": "778848af", "message": "done: https://github.com/kartikey-codes/MFCWEB/pull/3"}
+{"ts": "2026-12-22T18:48:20Z", "agent": "planner", "task": null, "message": "security lane: queued portfolio: Fix Web:S5725 in blog.html:10"}
+{"ts": "2026-12-22T18:48:20Z", "agent": "planner", "task": null, "message": "planned 1 task(s): 41dd656d"}
+{"ts": "2026-12-22T18:48:22Z", "agent": "builder", "task": "41dd656d", "message": "worktree /home/kartikey/code/targets/.worktrees/41dd656d on nightlist/41dd656d from main"}
+{"ts": "2026-12-22T18:48:23Z", "agent": "builder", "task": "41dd656d", "message": "running tirion (session nl-41dd656d) in /home/kartikey/code/targets/.worktrees/41dd656d"}
+{"ts": "2026-12-22T18:57:43Z", "agent": "builder", "task": "41dd656d", "message": "tirion ok after 1 resume (exit 0, session sess_13791320171d32b7); saved /home/kartikey/code/nightlist/runs/tasks/41dd656d/tirion.json"}
+{"ts": "2026-12-22T18:57:44Z", "agent": "builder", "task": "41dd656d", "message": "commit 0c47ed0f (1 commit(s) ahead of main)"}
+{"ts": "2026-12-22T18:57:52Z", "agent": "gatekeeper", "task": "41dd656d", "message": "opened draft PR https://github.com/kartikey-codes/portfolio/pull/4"}
+{"ts": "2026-12-22T18:58:54Z", "agent": "gatekeeper", "task": "41dd656d", "message": "gate passed"}
+{"ts": "2026-12-22T18:58:54Z", "agent": "supervisor", "task": "41dd656d", "message": "done: https://github.com/kartikey-codes/portfolio/pull/4"}
+{"ts": "2026-12-22T18:59:01Z", "agent": "planner", "task": null, "message": "security lane: queued NightList: Fix typescript:S4036 in orchestrator/demo.ts:109"}
+{"ts": "2026-12-22T18:59:02Z", "agent": "planner", "task": null, "message": "planned 1 task(s): 20a5359d"}
+{"ts": "2026-12-22T18:59:04Z", "agent": "builder", "task": "20a5359d", "message": "worktree /home/kartikey/code/targets/.worktrees/20a5359d on nightlist/20a5359d from main"}
+{"ts": "2026-12-22T18:59:04Z", "agent": "builder", "task": "20a5359d", "message": "running tirion (session nl-20a5359d) in /home/kartikey/code/targets/.worktrees/20a5359d"}
+{"ts": "2026-12-22T19:07:21Z", "agent": "builder", "task": "20a5359d", "message": "tirion ok (exit 0, session sess_2da04dadbb6d38fa); saved /home/kartikey/code/nightlist/runs/tasks/20a5359d/tirion.json"}
+{"ts": "2026-12-22T19:07:22Z", "agent": "supervisor", "task": "20a5359d", "message": "error: python github exited with code 1: git add -A -- failed (1): The following paths are ignored by one of your .gitignore files:\nnode_modules\nhint: Use -f if you really want to add them.\nhint: Disable this message with \"git config set advice.addIgnoredFile false\""}
+{"ts": "2026-12-22T19:07:43Z", "agent": "planner", "task": null, "message": "security lane: queued NightList: Fix typescript:S4036 in orchestrator/demo.ts:110"}
+{"ts": "2026-12-22T19:07:43Z", "agent": "planner", "task": null, "message": "planned 2 task(s): 4f2f09a1 20a5359d"}
+{"ts": "2026-12-22T19:07:45Z", "agent": "builder", "task": "4f2f09a1", "message": "worktree /home/kartikey/code/targets/.worktrees/4f2f09a1 on nightlist/4f2f09a1 from main"}
+{"ts": "2026-12-22T19:07:45Z", "agent": "builder", "task": "4f2f09a1", "message": "running tirion (session nl-4f2f09a1) in /home/kartikey/code/targets/.worktrees/4f2f09a1"}
+{"ts": "2026-12-22T19:17:08Z", "agent": "builder", "task": "4f2f09a1", "message": "tirion ok (exit 0, session sess_d41bf36388945132); saved /home/kartikey/code/nightlist/runs/tasks/4f2f09a1/tirion.json"}
+{"ts": "2026-12-22T19:17:09Z", "agent": "supervisor", "task": "4f2f09a1", "message": "error: python github exited with code 1: git add -A -- failed (1): The following paths are ignored by one of your .gitignore files:\nnode_modules\nhint: Use -f if you really want to add them.\nhint: Disable this message with \"git config set advice.addIgnoredFile false\""}
+{"ts": "2026-12-22T19:17:41Z", "agent": "supervisor", "task": null, "message": "idle, nothing left to do (329 min into the night)"}
+{"ts": "2026-12-22T19:27:57Z", "agent": "planner", "task": null, "message": "security lane: could not read backlog for AutoCloudfareConnect_Setup: python sonar exited with code 1: cannot reach https://sonarcloud.io: [Errno -3] Temporary failure in name resolution"}
+{"ts": "2026-12-22T19:28:27Z", "agent": "supervisor", "task": null, "message": "idle, nothing left to do (340 min into the night)"}
+{"ts": "2026-12-22T19:38:58Z", "agent": "supervisor", "task": null, "message": "idle, nothing left to do (350 min into the night)"}
+{"ts": "2026-12-22T19:48:58Z", "agent": "workflow", "task": null, "message": "step.started report"}
+{"ts": "2026-12-22T19:48:59Z", "agent": "workflow", "task": null, "message": "step.finished execute"}
+{"ts": "2026-12-22T19:48:59Z", "agent": "reporter", "task": null, "message": "summary: NightList report 2026-12-22: 23 done, 10 failed, 2 carried, 0 waiting"}
+{"ts": "2026-12-22T19:48:59Z", "agent": "workflow", "task": null, "message": "step.finished report"}
+{"ts": "2026-12-22T19:48:59Z", "agent": "workflow", "task": null, "message": "step.started final"}
+{"ts": "2026-12-22T19:48:59Z", "agent": "workflow", "task": null, "message": "step.finished final"}
+{"ts": "2026-12-22T19:49:01Z", "agent": "supervisor", "task": null, "message": "Night shift finished, status=completed, 6h00m, 8 done, 1 failed, 2 carried"}
+{"ts": "2026-12-22T20:30:10Z", "agent": "reporter", "task": null, "message": "morning report: Good morning! 14 done, 2 failed, 2 carried over, in 6h59m."}
+{"ts": "2026-12-22T20:30:48Z", "agent": "reporter", "task": "f09f8afd", "message": "marked ready for review: https://github.com/kartikey-codes/NightList/pull/2"}
+{"ts": "2026-12-22T20:30:50Z", "agent": "reporter", "task": "9ac326cd", "message": "marked ready for review: https://github.com/kartikey-codes/MedTalkAI/pull/1"}
+{"ts": "2026-12-22T20:30:52Z", "agent": "reporter", "task": "34a79876", "message": "marked ready for review: https://github.com/kartikey-codes/portfolio/pull/3"}
+{"ts": "2026-12-22T20:30:53Z", "agent": "reporter", "task": "7fd3fe6e", "message": "marked ready for review: https://github.com/kartikey-codes/scan-sum/pull/1"}
+{"ts": "2026-12-22T20:30:55Z", "agent": "reporter", "task": "08d30d55", "message": "marked ready for review: https://github.com/kartikey-codes/MFCWEB/pull/1"}
+{"ts": "2026-12-22T20:30:57Z", "agent": "reporter", "task": "a6df9955", "message": "marked ready for review: https://github.com/kartikey-codes/DEMOPORTFOLIO/pull/1"}
+{"ts": "2026-12-22T20:30:59Z", "agent": "reporter", "task": "ca0dbb06", "message": "marked ready for review: https://github.com/kartikey-codes/MFCWEB/pull/2"}
+{"ts": "2026-12-22T20:31:02Z", "agent": "reporter", "task": "b273ff1d", "message": "marked ready for review: https://github.com/kartikey-codes/portfolio/pull/2"}
+{"ts": "2026-12-22T20:31:03Z", "agent": "reporter", "task": "28a50660", "message": "marked ready for review: https://github.com/kartikey-codes/NightList/pull/4"}
+{"ts": "2026-12-22T20:31:05Z", "agent": "reporter", "task": "3f1cc659", "message": "marked ready for review: https://github.com/kartikey-codes/college-eateries/pull/4"}
+{"ts": "2026-12-22T20:31:07Z", "agent": "reporter", "task": "5d831836", "message": "marked ready for review: https://github.com/kartikey-codes/FTPdemo/pull/53"}
+{"ts": "2026-12-22T20:31:08Z", "agent": "reporter", "task": "3dcd596a", "message": "marked ready for review: https://github.com/kartikey-codes/Insurace-provider-Merged/pull/1"}
+{"ts": "2026-12-22T20:31:11Z", "agent": "reporter", "task": "778848af", "message": "marked ready for review: https://github.com/kartikey-codes/MFCWEB/pull/3"}
+{"ts": "2026-12-22T20:31:12Z", "agent": "reporter", "task": "41dd656d", "message": "marked ready for review: https://github.com/kartikey-codes/portfolio/pull/4"}
+{"ts": "2026-12-22T20:33:23Z", "agent": "supervisor", "task": null, "message": "bot stopped"}
