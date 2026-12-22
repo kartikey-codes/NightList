@@ -50,7 +50,7 @@ def test_malformed_values_reported():
 def test_env_file_and_environment_precedence(tmp_path):
     f = tmp_path / ".env"
     f.write_text("\n".join(f"{k}=file" for k in REQUIRED) + "\nTELEGRAM_ALLOWED_USER_ID=7\nOMEGA_MODEL=m\n")
-    s = load_settings(f, {"SONAR_TOKEN": "env", "OMEGA_MODEL": ""})
+    s = load_settings(f, {"SONAR_TOKEN": "env", "OMEGA_MODEL": ""}, allowed_base=tmp_path)
     assert s.sonar_token == "env"
     assert s.telegram_bot_token == "file"
     assert s.telegram_allowed_user_id == 7
@@ -72,6 +72,28 @@ def test_missing_env_file_is_fine():
     assert load_settings("/nonexistent/.env", REQUIRED).github_token == "gh"
 
 
+def test_load_settings_rejects_escaping_env_file(tmp_path, monkeypatch):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    base = tmp_path / "base"
+    base.mkdir()
+    target = outside / ".env"
+    target.write_text("\n".join(f"{k}=file" for k in REQUIRED))
+
+    with pytest.raises(ConfigError):
+        load_settings(target, REQUIRED, allowed_base=base)
+
+    link = base / "escape_link.env"
+    link.symlink_to(target)
+    with pytest.raises(ConfigError):
+        load_settings(link, REQUIRED, allowed_base=base)
+
+    good = base / ".env"
+    good.write_text("\n".join(f"{k}=file" for k in REQUIRED))
+    s = load_settings(good, REQUIRED, allowed_base=base)
+    assert s.telegram_bot_token == "tok"
+
+
 def test_to_dict_redacts_secrets():
     secret = "s3cr3t-" + "value"
     s = load_settings(None, {**REQUIRED, "GITHUB_TOKEN": secret})
@@ -86,11 +108,12 @@ def test_to_dict_redacts_secrets():
 def test_cli_ok_and_errors(tmp_path, capsys, monkeypatch):
     for key in REQUIRED:
         monkeypatch.delenv(key, raising=False)
+    monkeypatch.chdir(tmp_path)
     env = tmp_path / ".env"
-    assert config.main(["--env-file", str(env)]) == 2
+    assert config.main(["--env-file", ".env"]) == 2
     assert json.loads(capsys.readouterr().out)["ok"] is False
-    assert config.main(["--env-file", str(env), "--no-validate"]) == 0
+    assert config.main(["--env-file", ".env", "--no-validate"]) == 0
     assert json.loads(capsys.readouterr().out)["ok"] is True
     env.write_text("\n".join(f"{k}={v}" for k, v in REQUIRED.items()))
-    assert config.main(["--env-file", str(env)]) == 0
+    assert config.main(["--env-file", ".env"]) == 0
     assert json.loads(capsys.readouterr().out)["settings"]["telegram_bot_token"] == "***"

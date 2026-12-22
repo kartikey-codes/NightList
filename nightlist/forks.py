@@ -38,6 +38,7 @@ from typing import Any, Callable, Mapping, Sequence
 from urllib.parse import urlencode
 
 from nightlist.github import CmdResult, Runner, make_runner
+from nightlist.pathguard import PathEscapesBase, resolve_within
 from nightlist.sonar import BASE_URL as SONAR_BASE_URL
 from nightlist.sonar import HttpResponse
 from nightlist.state import JsonStore
@@ -161,12 +162,20 @@ def parse_forks_file(text: str) -> ParsedForksFile:
     return ParsedForksFile(candidates=candidates, forks=forks)
 
 
-def load_forks_file(path: str | Path = DEFAULT_FILE) -> ParsedForksFile:
-    """``forks.yaml`` may be missing: that is an empty file, not an error."""
+def load_forks_file(path: str | Path = DEFAULT_FILE, *, allowed_base: str | Path | None = None) -> ParsedForksFile:
+    """``forks.yaml`` may be missing: that is an empty file, not an error.
+
+    ``allowed_base`` (Python callers and tests only, never the command line) overrides the
+    default base folder -- the current working directory -- that ``path`` must resolve inside.
+    """
     file = Path(path)
     if not file.is_file():
         return ParsedForksFile(candidates=[], forks=[])
-    return parse_forks_file(file.read_text(encoding="utf-8"))
+    try:
+        resolved = resolve_within(file, allowed_base)
+    except PathEscapesBase as exc:
+        raise ForksFileError(str(exc)) from exc
+    return parse_forks_file(resolved.read_text(encoding="utf-8"))
 
 
 def _render_value(value: str) -> str:
@@ -194,24 +203,45 @@ def render_forks_file(candidates: Sequence[Candidate], forks: Sequence[ForkEntry
     return "\n".join(lines) + "\n"
 
 
-def save_forks_file(path: str | Path, candidates: Sequence[Candidate], forks: Sequence[ForkEntry]) -> None:
-    """Write ``forks.yaml`` atomically: a temp file, fsync, then ``os.replace``."""
+def save_forks_file(
+    path: str | Path,
+    candidates: Sequence[Candidate],
+    forks: Sequence[ForkEntry],
+    *,
+    allowed_base: str | Path | None = None,
+) -> None:
+    """Write ``forks.yaml`` atomically: a temp file, fsync, then ``os.replace``.
+
+    ``allowed_base`` (Python callers and tests only, never the command line) overrides the
+    default base folder -- the current working directory -- that ``path`` must resolve inside.
+    """
     file = Path(path)
+    base_path = Path(allowed_base).resolve() if allowed_base is not None else Path.cwd().resolve()
+    try:
+        resolved = resolve_within(file, base_path)
+    except PathEscapesBase as exc:
+        raise ForksFileError(str(exc)) from exc
+    resolved.parent.mkdir(parents=True, exist_ok=True)
     payload = render_forks_file(candidates, forks)
-    tmp = file.with_name(file.name + ".tmp")
-    file.parent.mkdir(parents=True, exist_ok=True)
+    tmp = resolved.with_name(resolved.name + ".tmp")
+    try:
+        resolve_within(tmp, base_path)
+    except PathEscapesBase as exc:
+        raise ForksFileError(str(exc)) from exc
     with open(tmp, "w", encoding="utf-8") as handle:
         handle.write(payload)
         handle.flush()
         os.fsync(handle.fileno())
-    os.replace(tmp, file)
+    os.replace(tmp, resolved)
 
 
-def add_fork_entry(path: str | Path, entry: ForkEntry) -> ParsedForksFile:
+def add_fork_entry(
+    path: str | Path, entry: ForkEntry, *, allowed_base: str | Path | None = None
+) -> ParsedForksFile:
     """Add (or replace, matched by ``name``) ``entry`` in ``forks.yaml`` and save it."""
-    parsed = load_forks_file(path)
+    parsed = load_forks_file(path, allowed_base=allowed_base)
     forks = [f for f in parsed.forks if f.name != entry.name] + [entry]
-    save_forks_file(path, parsed.candidates, forks)
+    save_forks_file(path, parsed.candidates, forks, allowed_base=allowed_base)
     return ParsedForksFile(candidates=parsed.candidates, forks=forks)
 
 

@@ -15,6 +15,8 @@ from datetime import time
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
+from nightlist.pathguard import PathEscapesBase, resolve_within
+
 SECRET_FIELDS = frozenset(
     {"gemini_api_key", "telegram_bot_token", "sonar_token", "tirion_vortex_token", "github_token"}
 )
@@ -109,15 +111,23 @@ def load_settings(
     environ: Mapping[str, str] | None = None,
     *,
     required: Sequence[str] = REQUIRED_KEYS,
+    allowed_base: str | os.PathLike[str] | None = None,
 ) -> Settings:
     """Build Settings from ``env_file`` (if it exists) overlaid by ``environ`` (default os.environ).
 
     Real environment variables win over the file. Raises ConfigError listing every missing
     required key and every malformed value at once.
+
+    ``allowed_base`` (Python callers and tests only, never the command line) overrides the
+    default base folder -- the current working directory -- that ``env_file`` must resolve inside.
     """
     values: dict[str, str] = {}
     if env_file is not None and Path(env_file).is_file():
-        values.update(parse_dotenv(Path(env_file).read_text(encoding="utf-8")))
+        try:
+            resolved_env_file = resolve_within(Path(env_file), allowed_base)
+        except PathEscapesBase as exc:
+            raise ConfigError([str(exc)]) from exc
+        values.update(parse_dotenv(resolved_env_file.read_text(encoding="utf-8")))
     source = os.environ if environ is None else environ
     values.update({k: v for k, v in source.items() if v != "" or k not in values})
 

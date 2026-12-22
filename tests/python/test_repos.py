@@ -57,14 +57,37 @@ def test_load_missing(tmp_path):
         load_repos(tmp_path / "missing.yaml")
 
 
-def test_cli(tmp_path, capsys):
+def test_load_repos_rejects_escaping_paths(tmp_path):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    base = tmp_path / "base"
+    base.mkdir()
+    target = outside / "repos.yaml"
+    target.write_text(YAML)
+
+    with pytest.raises(RegistryError):
+        load_repos(target, allowed_base=base)
+
+    link = base / "escape_link.yaml"
+    link.symlink_to(target)
+    with pytest.raises(RegistryError):
+        load_repos(link, allowed_base=base)
+
+    good = base / "repos.yaml"
+    good.write_text(YAML)
+    repos_found = load_repos(good, allowed_base=base)
+    assert len(repos_found) == 2
+
+
+def test_cli(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
     f = tmp_path / "r.yaml"
     f.write_text(YAML)
-    assert repos.main(["--file", str(f), "list"]) == 0
+    assert repos.main(["--file", "r.yaml", "list"]) == 0
     assert len(json.loads(capsys.readouterr().out)["repos"]) == 2
-    assert repos.main(["--file", str(f), "find", "rag_chatbot"]) == 0
+    assert repos.main(["--file", "r.yaml", "find", "rag_chatbot"]) == 0
     assert json.loads(capsys.readouterr().out)["repo"]["name"] == "RAG_Chatbot"
-    assert repos.main(["--file", str(f), "find", "RAG_Chatbo"]) == 1
+    assert repos.main(["--file", "r.yaml", "find", "RAG_Chatbo"]) == 1
     assert json.loads(capsys.readouterr().out)["suggestions"] == ["RAG_Chatbot"]
-    assert repos.main(["--file", str(tmp_path / "none.yaml"), "list"]) == 1
+    assert repos.main(["--file", "none.yaml", "list"]) == 1
     assert json.loads(capsys.readouterr().out)["ok"] is False

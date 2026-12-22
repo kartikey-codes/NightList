@@ -58,13 +58,14 @@ def test_trigger():
 
 
 def test_cli(tmp_path, capsys, monkeypatch):
+    monkeypatch.chdir(tmp_path)
     f = tmp_path / "r.yaml"
     f.write_text("repos:\n  - name: bfhlcampus\n    github: u/bfhlcampus\n")
-    assert parse_list.main(["--repos", str(f), "--date", "2026-12-21", "--text", "tonight:\n1. bfhlcampus: a"]) == 0
+    assert parse_list.main(["--repos", "r.yaml", "--date", "2026-12-21", "--text", "tonight:\n1. bfhlcampus: a"]) == 0
     assert json.loads(capsys.readouterr().out)["tasks"][0]["repo"] == "bfhlcampus"
     import io
     monkeypatch.setattr("sys.stdin", io.StringIO("tonight:\n1. zzz: a"))
-    assert parse_list.main(["--repos", str(f)]) == 0
+    assert parse_list.main(["--repos", "r.yaml"]) == 0
     assert len(json.loads(capsys.readouterr().out)["unclear"]) == 1
-    assert parse_list.main(["--repos", str(tmp_path / "nope.yaml"), "--text", "x"]) == 1
+    assert parse_list.main(["--repos", "nope.yaml", "--text", "x"]) == 1
     assert json.loads(capsys.readouterr().out)["ok"] is False

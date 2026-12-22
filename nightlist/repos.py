@@ -17,6 +17,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Sequence
 
+from nightlist.pathguard import PathEscapesBase, resolve_within
+
 DEFAULT_FILE = "repos.yaml"
 
 
@@ -83,11 +85,18 @@ def parse_registry(text: str) -> list[Repo]:
     return repos
 
 
-def load_repos(path: str | Path = DEFAULT_FILE) -> list[Repo]:
+def load_repos(path: str | Path = DEFAULT_FILE, *, allowed_base: str | Path | None = None) -> list[Repo]:
+    """``allowed_base`` (Python callers and tests only, never the command line) overrides the
+    default base folder -- the current working directory -- that ``path`` must resolve inside.
+    """
     file = Path(path)
     if not file.is_file():
         raise RegistryError(f"{file} not found (copy repos.example.yaml to repos.yaml)")
-    return parse_registry(file.read_text(encoding="utf-8"))
+    try:
+        resolved = resolve_within(file, allowed_base)
+    except PathEscapesBase as exc:
+        raise RegistryError(str(exc)) from exc
+    return parse_registry(resolved.read_text(encoding="utf-8"))
 
 
 def _squash(name: str) -> str:

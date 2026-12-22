@@ -107,22 +107,69 @@ def test_load_forks_file_missing_is_empty(tmp_path):
 def test_render_and_reload_round_trips(tmp_path):
     parsed = forks.parse_forks_file(YAML)
     path = tmp_path / "forks.yaml"
-    forks.save_forks_file(path, parsed.candidates, parsed.forks)
-    reloaded = forks.load_forks_file(path)
+    forks.save_forks_file(path, parsed.candidates, parsed.forks, allowed_base=tmp_path)
+    reloaded = forks.load_forks_file(path, allowed_base=tmp_path)
     assert reloaded == parsed
+
+
+def test_load_forks_file_rejects_escaping_paths(tmp_path, monkeypatch):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    base = tmp_path / "base"
+    base.mkdir()
+    target = outside / "forks.yaml"
+    target.write_text(YAML)
+
+    monkeypatch.chdir(base)
+    with pytest.raises(forks.ForksFileError):
+        forks.load_forks_file("../outside/forks.yaml", allowed_base=base)
+    with pytest.raises(forks.ForksFileError):
+        forks.load_forks_file(target, allowed_base=base)
+
+    link = base / "escape_link.yaml"
+    link.symlink_to(target)
+    with pytest.raises(forks.ForksFileError):
+        forks.load_forks_file(link, allowed_base=base)
+
+    good = base / "forks.yaml"
+    good.write_text(YAML)
+    parsed = forks.load_forks_file(good, allowed_base=base)
+    assert len(parsed.forks) == 1
+
+
+def test_save_forks_file_rejects_escaping_paths(tmp_path):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    base = tmp_path / "base"
+    base.mkdir()
+
+    with pytest.raises(forks.ForksFileError):
+        forks.save_forks_file(outside / "forks.yaml", [], [], allowed_base=base)
+    assert not (outside / "forks.yaml").exists()
+    assert not (outside / "forks.yaml.tmp").exists()
+
+    link = base / "escape_link.yaml"
+    link.symlink_to(outside / "forks.yaml")
+    with pytest.raises(forks.ForksFileError):
+        forks.save_forks_file(link, [], [], allowed_base=base)
+    assert not (outside / "forks.yaml").exists()
+
+    ok_path = base / "forks.yaml"
+    forks.save_forks_file(ok_path, [], [], allowed_base=base)
+    assert ok_path.is_file()
 
 
 def test_add_fork_entry_appends_and_replaces(tmp_path):
     path = tmp_path / "forks.yaml"
-    forks.save_forks_file(path, [forks.Candidate("me/app", "why")], [])
+    forks.save_forks_file(path, [forks.Candidate("me/app", "why")], [], allowed_base=tmp_path)
     entry = forks.ForkEntry(name="app", github="kartikey-codes/app", upstream="me/app")
-    forks.add_fork_entry(path, entry)
-    parsed = forks.load_forks_file(path)
+    forks.add_fork_entry(path, entry, allowed_base=tmp_path)
+    parsed = forks.load_forks_file(path, allowed_base=tmp_path)
     assert [f.name for f in parsed.forks] == ["app"]
     assert parsed.candidates[0].upstream == "me/app"
     replaced = forks.ForkEntry(name="app", github="kartikey-codes/app", upstream="me/app", status="setup")
-    forks.add_fork_entry(path, replaced)
-    parsed = forks.load_forks_file(path)
+    forks.add_fork_entry(path, replaced, allowed_base=tmp_path)
+    parsed = forks.load_forks_file(path, allowed_base=tmp_path)
     assert len(parsed.forks) == 1 and parsed.forks[0].status == "setup"
 
 
@@ -263,14 +310,15 @@ def test_cli_check(capsys):
     assert "archived" in json.loads(capsys.readouterr().out)["reason"]
 
 
-def test_cli_candidates(tmp_path, capsys):
+def test_cli_candidates(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
     path = tmp_path / "forks.yaml"
     forks.save_forks_file(
         path,
         [forks.Candidate("me/app", "why"), forks.Candidate("me/other", "why2")],
         [forks.ForkEntry(name="app", github="kartikey-codes/app", upstream="me/app")],
     )
-    assert forks.main(["--file", str(path), "candidates"]) == 0
+    assert forks.main(["--file", "forks.yaml", "candidates"]) == 0
     out = json.loads(capsys.readouterr().out)
     assert [c["upstream"] for c in out["candidates"]] == ["me/other"]
 
@@ -278,17 +326,19 @@ def test_cli_candidates(tmp_path, capsys):
 def test_cli_setup_writes_forks_yaml(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("SONAR_TOKEN", "tok")
     monkeypatch.setenv("SONAR_ORGANIZATION", "org")
+    monkeypatch.chdir(tmp_path)
     path = tmp_path / "forks.yaml"
     setup, _, _, _ = make_setup(
         tmp_path, ("repo|fork", CmdResult(0, "")), ("actions/permissions", CmdResult(0, ""))
     )
-    assert forks.main(["--file", str(path), "setup", "--upstream", "me/app"], setup=setup) == 0
+    assert forks.main(["--file", "forks.yaml", "setup", "--upstream", "me/app"], setup=setup) == 0
     assert json.loads(capsys.readouterr().out)["github"] == "kartikey-codes/app"
-    parsed = forks.load_forks_file(path)
+    parsed = forks.load_forks_file(path, allowed_base=tmp_path)
     assert parsed.forks[0].upstream == "me/app" and parsed.forks[0].status == "setup"
 
 
 def test_cli_setup_without_token_fails(tmp_path, monkeypatch, capsys):
     monkeypatch.delenv("SONAR_TOKEN", raising=False)
-    assert forks.main(["--file", str(tmp_path / "forks.yaml"), "setup", "--upstream", "me/app"]) == 1
+    monkeypatch.chdir(tmp_path)
+    assert forks.main(["--file", "forks.yaml", "setup", "--upstream", "me/app"]) == 1
     assert "SONAR_TOKEN" in json.loads(capsys.readouterr().out)["error"]

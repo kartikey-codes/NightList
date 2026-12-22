@@ -1,7 +1,7 @@
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import type { ModelProvider, ModelRequest, ModelResponse } from "@future-agi/omega-core";
 import { parseList } from "../../orchestrator/adapters.ts";
 import { computeTaskId, intake, matchRepoName, PyPendingClarificationStore } from "../../orchestrator/agents.ts";
@@ -146,23 +146,31 @@ describe("Section A & B: LLM setup and Intake agent", () => {
   });
 
   it("falls back to rule-based parser and logs when the LLM model is unavailable or throws", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "nightlist-fallback-test-"));
-    const reposFile = join(dir, "repos.yaml");
-    writeFileSync(reposFile, "repos:\n  - name: RAG_Chatbot\n    github: me/RAG_Chatbot\n");
+    // repos.yaml must live inside the project folder (pathguard.resolve_within checks it against
+    // the current working directory), so it gets its own unique folder under data/ (git-ignored).
+    const reposRoot = join(process.cwd(), "data");
+    mkdirSync(reposRoot, { recursive: true });
+    const dir = mkdtempSync(join(reposRoot, "nightlist-fallback-test-"));
+    try {
+      const reposFile = join(dir, "repos.yaml");
+      writeFileSync(reposFile, "repos:\n  - name: RAG_Chatbot\n    github: me/RAG_Chatbot\n");
 
-    const failingProvider = new ScriptedFakeProvider("google:gemini-3.5-flash", () => {
-      throw new Error("API key invalid or network down");
-    });
+      const failingProvider = new ScriptedFakeProvider("google:gemini-3.5-flash", () => {
+        throw new Error("API key invalid or network down");
+      });
 
-    const crew = makeCrew({
-      allowedRepos: ["RAG_Chatbot"],
-      llmProvider: failingProvider,
-    });
-    crew.deps.parse = (text) => parseList(text, { reposFile });
+      const crew = makeCrew({
+        allowedRepos: ["RAG_Chatbot"],
+        llmProvider: failingProvider,
+      });
+      crew.deps.parse = (text) => parseList(text, { reposFile });
 
-    const result = await intake(crew.deps, "tonight:\n1. RAG_Chatbot: fix search bug");
-    expect(result.tasks).toHaveLength(1);
-    expect(result.tasks[0].repo).toBe("RAG_Chatbot");
-    expect(crew.logText()).toContain("llm: unavailable, using the rule-based intake");
+      const result = await intake(crew.deps, "tonight:\n1. RAG_Chatbot: fix search bug");
+      expect(result.tasks).toHaveLength(1);
+      expect(result.tasks[0].repo).toBe("RAG_Chatbot");
+      expect(crew.logText()).toContain("llm: unavailable, using the rule-based intake");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

@@ -1,14 +1,29 @@
-import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { PyTaskStore } from "../../orchestrator/adapters.ts";
 import { main } from "../../orchestrator/main.ts";
 import { fakeTelegram, message, until } from "./helpers.ts";
 
+// repos.yaml must live inside the project folder (pathguard.resolve_within checks it against
+// the current working directory), so it gets its own unique folder under data/ (git-ignored),
+// separate from everything else in setup()'s temp folder.
+const reposDirs: string[] = [];
+
+afterEach(() => {
+  while (reposDirs.length > 0) {
+    rmSync(reposDirs.pop() as string, { recursive: true, force: true });
+  }
+});
+
 function setup(extraEnv: Record<string, string> = {}) {
   const dir = mkdtempSync(join(tmpdir(), "nightlist-main-"));
-  const reposFile = join(dir, "repos.yaml");
+  const reposRoot = join(process.cwd(), "data");
+  mkdirSync(reposRoot, { recursive: true });
+  const reposDir = mkdtempSync(join(reposRoot, "nightlist-main-repos-"));
+  reposDirs.push(reposDir);
+  const reposFile = join(reposDir, "repos.yaml");
   writeFileSync(reposFile, `repos:\n  - name: app\n    github: me/app\n    path: ${join(dir, "targets", "app")}\n`);
   const env = {
     PATH: process.env.PATH,
