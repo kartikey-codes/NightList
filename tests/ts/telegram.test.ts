@@ -1,7 +1,6 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { parseList } from "../../orchestrator/adapters.ts";
 import { newNightState } from "../../orchestrator/night.ts";
 import { HELP, createBot, createHandler, createNotifier, splitMessage } from "../../orchestrator/telegram.ts";
@@ -23,8 +22,21 @@ function control(overrides: Partial<NightControl> = {}): NightControl & { starte
 }
 
 describe("the command handler", () => {
+  const reposDirs: string[] = [];
+
+  afterEach(() => {
+    while (reposDirs.length > 0) {
+      rmSync(reposDirs.pop() as string, { recursive: true, force: true });
+    }
+  });
+
   it("queues a tonight list with the real parser, reports duplicates and unclear items", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "nightlist-repos-"));
+    // repos.yaml must live inside the project folder (pathguard.resolve_within checks it against
+    // the current working directory), so it gets its own unique folder under data/ (git-ignored).
+    const reposRoot = join(process.cwd(), "data");
+    mkdirSync(reposRoot, { recursive: true });
+    const dir = mkdtempSync(join(reposRoot, "nightlist-repos-"));
+    reposDirs.push(dir);
     const reposFile = join(dir, "repos.yaml");
     writeFileSync(reposFile, "repos:\n  - name: RAG_Chatbot\n    github: me/RAG_Chatbot\n  - name: bfhlcampus\n    github: me/bfhlcampus\n");
     const crew = makeCrew();
@@ -48,8 +60,9 @@ describe("the command handler", () => {
     await crew.deps.store.mark("aa11", { status: "done", prUrl: "https://pr/1" });
     expect(await handle("/queue")).toContain("1. \u2705 app: do aa11 [aa11] https://pr/1\n2. \u23f3 app: do bb22 [bb22]");
     const report = await handle("/report@nightlist_bot");
-    expect(report).toContain("Shipped:\n- app: do aa11 https://pr/1");
-    expect(report).toContain("Numbers: 2 task(s)");
+    expect(report).toContain("Good morning! 1 done, 0 failed, 0 carried over, 1 not finished.");
+    expect(report).toContain("Done:\n- app: do aa11 https://pr/1 \u2014 SonarQube not checked");
+    expect(report).toContain("Numbers: 2 tasks, 0 Tirion runs, 0 resumes, 0 fallbacks, 0 crashes, 0 PRs waiting for review.");
     expect(await handle("/help")).toBe(HELP);
     expect(await handle("/start")).toBe(HELP);
   });
