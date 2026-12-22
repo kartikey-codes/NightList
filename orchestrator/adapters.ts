@@ -11,6 +11,8 @@ import type {
   PrInfo,
   RequeueResult,
   RunLog,
+  SonarFailedCondition,
+  SonarFindings,
   SonarGateResult,
   SonarIssue,
   SonarOps,
@@ -67,6 +69,7 @@ export class PyTaskStore implements TaskStore {
     flag("--summary", patch.summary);
     flag("--provider", patch.provider);
     flag("--gate", patch.gate);
+    flag("--retried-night", patch.retriedNight);
     if (patch.addAttempt) args.push("--add-attempt");
     return (await runPy<{ task: Task }>("queue", args, this.options)).task;
   }
@@ -154,6 +157,11 @@ export class PyGitOps implements GitOps {
     const args = ["--repos", this.reposFile, "ready", "--repo", repo, "--pr", String(prNumber)];
     await runPy("github", args, this.options);
   }
+
+  async addedLines(worktree: string, base: string): Promise<Record<string, Array<[number, number]>>> {
+    const args = ["--repos", this.reposFile, "added-lines", "--worktree", worktree, "--base", base];
+    return (await runPy<{ files: Record<string, Array<[number, number]>> }>("github", args, this.options)).files;
+  }
 }
 
 /** SonarQube Cloud queries, run through `python -m nightlist.sonar` (nightlist/sonar.py). */
@@ -191,6 +199,16 @@ export class PySonarOps implements SonarOps {
     );
     if (out.ok === false) throw new Error(out.error ?? "sonar backlog failed");
     return out.issues ?? [];
+  }
+
+  async findings(project: string, limit: number): Promise<SonarFindings> {
+    const out = await runPy<{ ok: boolean; findings?: SonarIssue[]; failed_conditions?: SonarFailedCondition[]; error?: string }>(
+      "sonar",
+      ["findings", "--project", project, "--limit", String(limit)],
+      this.options,
+    );
+    if (out.ok === false) throw new Error(out.error ?? "sonar findings failed");
+    return { findings: out.findings ?? [], failedConditions: out.failed_conditions ?? [] };
   }
 }
 

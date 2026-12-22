@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -177,8 +178,15 @@ class GitHub:
                 pass
 
     def commit_all(self, worktree: Path, message: str, base: str | None = None) -> dict[str, object]:
-        """Commit every change in the worktree. ``ahead`` counts commits the branch has over ``origin/<base>``."""
-        self._git(worktree, "add", "-A")
+        """Commit every change in the worktree. ``ahead`` counts commits the branch has over ``origin/<base>``.
+
+        Never stages ``node_modules`` at any depth.
+        """
+        self._git(
+            worktree, "add", "-A", "--", ".",
+            ":(glob,exclude)node_modules", ":(glob,exclude)node_modules/**",
+            ":(glob,exclude)**/node_modules", ":(glob,exclude)**/node_modules/**",
+        )
         dirty = self.run(["git", "diff", "--cached", "--quiet"], worktree).code != 0
         if dirty:
             self._git(worktree, "-c", "user.name=NightList", "-c", "user.email=nightlist@users.noreply.github.com",
@@ -222,6 +230,68 @@ class GitHub:
         self.push_branch(worktree, branch)
         return {**self.open_draft_pr(repo, branch, base, title, body), "branch": branch, "base": base}
 
+    def added_lines(self, worktree: Path, base: str) -> dict[str, list[list[int]]]:
+        """Line ranges (1-based, inclusive) each committed file gained since it left ``origin/<base>``.
+
+        A three-dot diff (against the merge base), renames off. Deleted files and symlinks are
+        skipped; a changed binary file is listed with an empty range list.
+
+        File names come from a NUL-separated ``--name-only -z`` listing, matched by position
+        against each ``diff --git`` section: the header line itself is never parsed for a path,
+        since a path containing a space, double quote, tab or backslash can make that line
+        ambiguous or quoted.
+        """
+        names_out = self._git(
+            worktree, "diff", "--no-renames", "-z", "--name-only", f"origin/{base}...HEAD",
+        )
+        names = [name for name in names_out.split("\0") if name]
+
+        diff_out = self._git(
+            worktree, "diff", "--no-renames", "--unified=0", f"origin/{base}...HEAD",
+        )
+        result: dict[str, list[list[int]]] = {}
+        index = -1
+        path: str | None = None
+        deleted = False
+        symlink = False
+        last_header: str | None = None
+
+        def finalize() -> None:
+            if path is not None and not deleted and not symlink:
+                result.setdefault(path, [])
+
+        for line in diff_out.split("\n"):
+            if line.startswith("diff --git "):
+                # A file that changed between a regular file and a symlink gets two consecutive
+                # sections with the identical header line; only a new header advances the name.
+                if line == last_header:
+                    continue
+                last_header = line
+                finalize()
+                index += 1
+                path = names[index] if index < len(names) else None
+                deleted = False
+                symlink = False
+                continue
+            if path is None:
+                continue
+            if line.startswith("deleted file mode"):
+                deleted = True
+            elif line.startswith("index ") and line.rstrip().endswith("120000"):
+                symlink = True
+            elif line.startswith("new file mode 120000") or line.startswith("old mode 120000") or line.startswith("new mode 120000"):
+                symlink = True
+            elif not deleted and not symlink:
+                match = re.match(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", line)
+                if match:
+                    start = int(match.group(1))
+                    count = int(match.group(2)) if match.group(2) is not None else 1
+                    entry = result.setdefault(path, [])
+                    if count > 0:
+                        entry.append([start, start + count - 1])
+        finalize()
+        return result
+
     def mark_ready(self, repo: Repo, pr_number: str | int) -> dict[str, object]:
         """Take a draft PR out of draft (the morning report's Approve button)."""
         self._ok(["gh", "pr", "ready", str(pr_number), "--repo", repo.github])
@@ -262,6 +332,9 @@ def main(argv: Sequence[str] | None = None, github: GitHub | None = None) -> int
     diffstat = sub.add_parser("diff-stat")
     diffstat.add_argument("--worktree", required=True)
     diffstat.add_argument("--base", required=True)
+    addedlines = sub.add_parser("added-lines")
+    addedlines.add_argument("--worktree", required=True)
+    addedlines.add_argument("--base", required=True)
     revert = sub.add_parser("revert-file")
     revert.add_argument("--worktree", required=True)
     revert.add_argument("--path", required=True)
@@ -282,6 +355,8 @@ def main(argv: Sequence[str] | None = None, github: GitHub | None = None) -> int
             result = {"files": gh.changed_files(Path(args.worktree))}
         elif args.command == "diff-stat":
             result = gh.diff_stat(Path(args.worktree), args.base)
+        elif args.command == "added-lines":
+            result = {"files": gh.added_lines(Path(args.worktree), args.base)}
         elif args.command == "revert-file":
             gh.revert_file(Path(args.worktree), args.path)
             result = {"reverted": args.path}

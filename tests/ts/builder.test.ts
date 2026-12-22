@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -8,8 +8,11 @@ import {
   interpretTirion,
   minimalEnv,
   renderTaskMd,
+  runSonarFix,
   runTirion,
+  sonarFixSessionId,
   taskDir,
+  writeAtomic,
 } from "../../orchestrator/builder.ts";
 import type { ExecFn, ExecResult } from "../../orchestrator/builder.ts";
 import type { Task } from "../../orchestrator/types.ts";
@@ -84,6 +87,40 @@ describe("task.md", () => {
     expect(text).toContain("don't touch unrelated code");
     expect(text).toMatchSnapshot();
   });
+
+  it("adds the finding's message when a security-lane task is missing it", () => {
+    const text = renderTaskMd({
+      ...task,
+      source: "sonar",
+      rule: "python:S8707",
+      file: "nightlist/config.py",
+      line: 42,
+      message: "Refactor this function to reduce its cyclomatic complexity.",
+    });
+    expect(text).toContain("Message: Refactor this function to reduce its cyclomatic complexity.");
+  });
+
+  it("adds a 'What SonarQube reports' section with the current findings when given sonarFindings", () => {
+    const text = renderTaskMd(task, {
+      findings: [
+        { rule: "python:S1", severity: "CRITICAL", file: "a.py", line: 1, message: "a vulnerability" },
+      ],
+      failedConditions: [{ metric: "new_coverage", actual: "60.0", threshold: "80.0" }],
+    });
+    expect(text).toContain("## What SonarQube reports");
+    expect(text).toContain("Tirion is offline");
+    expect(text).toContain("python:S1 (CRITICAL) a.py:1");
+    expect(text).toContain("failed gate condition: new_coverage is 60.0, threshold 80.0");
+  });
+
+  it("has no SonarQube section when sonarFindings is not given", () => {
+    expect(renderTaskMd(task)).not.toContain("What SonarQube reports");
+  });
+
+  it("says there are no findings or failed conditions when sonarFindings is empty", () => {
+    const text = renderTaskMd(task, { findings: [], failedConditions: [] });
+    expect(text).toContain("SonarQube reports no open findings and no failed gate condition.");
+  });
 });
 
 describe("interpretTirion", () => {
@@ -98,6 +135,12 @@ describe("interpretTirion", () => {
       usage: { in: 1 },
       resultPath: path,
     });
+  });
+
+  it("a stream-ended-early error is retryable too", () => {
+    expect(
+      interpretTirion({ exitCode: 1, stdout: "", stderr: "stream ended before completion" }, path),
+    ).toMatchObject({ kind: "retryable" });
   });
 
   it("exit 75 is retryable and 143 a timeout", () => {
@@ -165,12 +208,13 @@ describe("runTirion", () => {
       "--format",
       "result-json",
       "--prompt-permission-mode",
-      "fail-on-ask",
+      "allow-and-record",
       "--cd",
       "/wt/ab12cd34",
       "--timeout",
       "900",
     ]);
+    expect(seen[0].args).not.toContain("--allow-network");
     expect(seen[0].env).toEqual({ PATH: "/bin", HOME: "/h", GEMINI_API_KEY: "g" });
     expect(readFileSync(taskMd, "utf8")).toContain("Repo: app");
     const saved = JSON.parse(readFileSync(result.resultPath, "utf8"));
@@ -206,21 +250,163 @@ describe("runTirion", () => {
     }
   });
 
-  it("gives up after the retries and reports retryable", async () => {
+  it("gives up after the retries, fallback included, and reports retryable", async () => {
     let calls = 0;
     const result = await runTirion(task, "/wt", {
       runsDir: dir(),
       timeoutSeconds: 5,
       tirionBin: "tirion",
       retries: 1,
+      fallbackProfile: "",
       sleep: async () => undefined,
       exec: async () => {
         calls += 1;
         return { exitCode: 75, stdout: "", stderr: "lost" };
       },
     });
+    // 2 in-session tries (retries: 1), then one fresh session try; no fallback is configured.
     expect(calls).toBe(3);
     expect(result.kind).toBe("retryable");
+    expect(result.freshSession).toBe(true);
+    expect(result.retries).toBe(2);
+  });
+
+  it("drops every try in the same session, then succeeds in one fresh session", async () => {
+    const sessionIds: string[] = [];
+    const sleeps: number[] = [];
+    let calls = 0;
+    const result = await runTirion(task, "/wt", {
+      runsDir: dir(),
+      timeoutSeconds: 5,
+      tirionBin: "tirion",
+      fallbackProfile: "",
+      sleep: async (ms) => {
+        sleeps.push(ms);
+      },
+      exec: async (_command, args) => {
+        calls += 1;
+        sessionIds.push(args[args.indexOf("--session-id") + 1]);
+        if (calls <= 4) return { exitCode: 75, stdout: "", stderr: "lost" };
+        return ok();
+      },
+    });
+    expect(calls).toBe(5);
+    expect(sessionIds.slice(0, 4)).toEqual(Array(4).fill(`nl-${task.id}`));
+    expect(sessionIds[4]).toBe(`nl-${task.id}-r2`);
+    expect(sleeps).toEqual([30_000, 60_000, 120_000]);
+    expect(result.ok).toBe(true);
+    expect(result.freshSession).toBe(true);
+    expect(result.retries).toBe(4);
+  });
+
+  it("passes --resume-existing on the fresh session call too", async () => {
+    const seenArgs: string[][] = [];
+    await runTirion(task, "/wt", {
+      runsDir: dir(),
+      timeoutSeconds: 5,
+      tirionBin: "tirion",
+      fallbackProfile: "",
+      sleep: async () => undefined,
+      exec: async (_command, args) => {
+        seenArgs.push(args);
+        return args.includes(`nl-${task.id}-r2`) ? ok() : { exitCode: 75, stdout: "", stderr: "lost" };
+      },
+    });
+    const freshCall = seenArgs.find((args) => args.includes(`nl-${task.id}-r2`));
+    expect(freshCall).toBeDefined();
+    expect(freshCall).toContain("--resume-existing");
+  });
+
+  it("treats a stream-ended-early error as a dropped reply too", async () => {
+    let calls = 0;
+    const result = await runTirion(task, "/wt", {
+      runsDir: dir(),
+      timeoutSeconds: 5,
+      tirionBin: "tirion",
+      fallbackProfile: "",
+      sleep: async () => undefined,
+      exec: async () => {
+        calls += 1;
+        return { exitCode: 1, stdout: "", stderr: "stream ended before completion" };
+      },
+    });
+    expect(calls).toBe(5);
+    expect(result.kind).toBe("retryable");
+    expect(result.freshSession).toBe(true);
+  });
+
+  it("returns retryable when the fresh session drops too", async () => {
+    let calls = 0;
+    const result = await runTirion(task, "/wt", {
+      runsDir: dir(),
+      timeoutSeconds: 5,
+      tirionBin: "tirion",
+      fallbackProfile: "",
+      sleep: async () => undefined,
+      exec: async () => {
+        calls += 1;
+        return { exitCode: 75, stdout: "", stderr: "lost" };
+      },
+    });
+    // 4 in-session tries plus one fresh-session try, no fallback configured.
+    expect(calls).toBe(5);
+    expect(result.kind).toBe("retryable");
+    expect(result.freshSession).toBe(true);
+  });
+
+  it("does not add extra tries for a timeout or a plain failure", async () => {
+    let calls = 0;
+    const timeoutResult = await runTirion(task, "/wt", {
+      runsDir: dir(),
+      timeoutSeconds: 5,
+      tirionBin: "tirion",
+      fallbackProfile: "",
+      sleep: async () => undefined,
+      exec: async () => {
+        calls += 1;
+        return { exitCode: 143, stdout: "", stderr: "" };
+      },
+    });
+    expect(calls).toBe(1);
+    expect(timeoutResult.kind).toBe("timeout");
+    expect(timeoutResult.freshSession).toBe(false);
+
+    calls = 0;
+    const failedResult = await runTirion(task, "/wt", {
+      runsDir: dir(),
+      timeoutSeconds: 5,
+      tirionBin: "tirion",
+      fallbackProfile: "",
+      sleep: async () => undefined,
+      exec: async () => {
+        calls += 1;
+        return { exitCode: 1, stdout: "", stderr: "oops" };
+      },
+    });
+    expect(calls).toBe(1);
+    expect(failedResult.kind).toBe("failed");
+    expect(failedResult.freshSession).toBe(false);
+  });
+
+  it("uses allow-and-record for permissions and never passes --allow-network", async () => {
+    const seenArgs: string[][] = [];
+    await runTirion(task, "/wt", {
+      runsDir: dir(),
+      timeoutSeconds: 5,
+      tirionBin: "tirion",
+      fallbackProfile: "",
+      exec: async (_command, args) => {
+        seenArgs.push(args);
+        return args.includes(`nl-${task.id}`) ? { exitCode: 75, stdout: "", stderr: "lost" } : ok();
+      },
+      sleep: async () => undefined,
+    });
+    expect(seenArgs.length).toBeGreaterThan(0);
+    for (const args of seenArgs) {
+      expect(args).toContain("--prompt-permission-mode");
+      expect(args[args.indexOf("--prompt-permission-mode") + 1]).toBe("allow-and-record");
+      expect(args).not.toContain("--allow-network");
+    }
   });
 
   it("runs a real process when no exec is injected, and reports a missing binary", async () => {
@@ -260,6 +446,60 @@ describe("forceFallback", () => {
     expect(result.provider).toBe("gemini");
     expect(result.fellBack).toBe(true);
     expect(result.ok).toBe(true);
+  });
+});
+
+describe("sonarFixSessionId / runSonarFix", () => {
+  const dir = () => mkdtempSync(join(tmpdir(), "nightlist-builder-sonar-"));
+
+  it("resumes the normal session when tirion.json is missing", () => {
+    expect(sonarFixSessionId(task.id, dir())).toBe(`nl-${task.id}`);
+  });
+
+  it("resumes the normal session when tirion.json is unreadable", () => {
+    const runsDir = dir();
+    mkdirSync(taskDir(runsDir, task.id), { recursive: true });
+    writeAtomic(join(taskDir(runsDir, task.id), "tirion.json"), "not json");
+    expect(sonarFixSessionId(task.id, runsDir)).toBe(`nl-${task.id}`);
+  });
+
+  it("resumes the normal session when the last attempt was not a fresh session", () => {
+    const runsDir = dir();
+    mkdirSync(taskDir(runsDir, task.id), { recursive: true });
+    writeAtomic(
+      join(taskDir(runsDir, task.id), "tirion.json"),
+      JSON.stringify([{ attempt: 1, kind: "ok" }, { attempt: 2, kind: "ok" }]),
+    );
+    expect(sonarFixSessionId(task.id, runsDir)).toBe(`nl-${task.id}`);
+  });
+
+  it("resumes the fresh session when the last saved attempt ran there", () => {
+    const runsDir = dir();
+    mkdirSync(taskDir(runsDir, task.id), { recursive: true });
+    writeAtomic(
+      join(taskDir(runsDir, task.id), "tirion.json"),
+      JSON.stringify([{ attempt: 1, kind: "retryable" }, { attempt: 2, fresh_session: true, kind: "ok" }]),
+    );
+    expect(sonarFixSessionId(task.id, runsDir)).toBe(`nl-${task.id}-r2`);
+  });
+
+  it("runSonarFix resumes the fresh session id when that is where the task last ran", async () => {
+    const runsDir = dir();
+    mkdirSync(taskDir(runsDir, task.id), { recursive: true });
+    writeAtomic(
+      join(taskDir(runsDir, task.id), "tirion.json"),
+      JSON.stringify([{ attempt: 1, fresh_session: true, kind: "ok" }]),
+    );
+    const seen: string[][] = [];
+    await runSonarFix(
+      task,
+      "/wt",
+      { runsDir, timeoutSeconds: 5, tirionBin: "tirion", exec: async (_c, args) => { seen.push(args); return ok(); } },
+      [],
+      1,
+    );
+    expect(seen[0]).toContain(`nl-${task.id}-r2`);
+    expect(seen[0]).toContain("--resume-existing");
   });
 });
 

@@ -12,7 +12,7 @@ import { getOmegaModel, isLlmAvailable, runLlmAgent } from "./llm.ts";
 import { runPy } from "./py.ts";
 import type { PyOptions } from "./py.ts";
 import { IN_FLIGHT, stepReached } from "./types.ts";
-import type { GitOps, NewTask, ParsedList, RunLog, SonarIssue, SonarOps, Task, TaskStep, TaskStore, Unclear } from "./types.ts";
+import type { GitOps, NewTask, ParsedList, RunLog, SonarFindings, SonarIssue, SonarOps, Task, TaskStep, TaskStore, Unclear } from "./types.ts";
 
 export function levenshteinDistance(a: string, b: string): number {
   const matrix: number[][] = [];
@@ -80,7 +80,17 @@ export function makeSecurityTask(repo: string, finding: SonarIssue): NewTask {
     rule: finding.rule,
     file: finding.file,
     line: finding.line,
+    message: finding.message,
   };
+}
+
+/** Words that mean a user's task text is about SonarQube (so the Builder fetches its findings). */
+const SONAR_MENTION_RE = /\b(sonar(qube)?|quality gates?|vulnerabilit(y|ies)|hotspots?|code smells?|coverage)\b/i;
+
+/** True when a task's title or details mentions SonarQube, a quality gate, vulnerabilities,
+ * hotspots, code smells or coverage. */
+export function mentionsSonar(task: Pick<Task, "title" | "details">): boolean {
+  return SONAR_MENTION_RE.test(`${task.title}\n${task.details}`);
 }
 
 export interface PendingClarification {
@@ -304,8 +314,17 @@ export async function builderStep(deps: CrewDeps, start: Task): Promise<StepOutc
   const worktree = task.worktree as string;
 
   if (!stepReached(task.step, "tirion")) {
+    let sonarFindings: SonarFindings | undefined;
+    const projectKey = deps.sonarProjectKeys[task.repo] ?? "";
+    if (projectKey && mentionsSonar(task)) {
+      try {
+        sonarFindings = await deps.sonar.findings(projectKey, 10);
+      } catch (error) {
+        await say(`sonar findings lookup failed: ${excerpt(error instanceof Error ? error.message : String(error))}`);
+      }
+    }
     await say(`running tirion (session nl-${task.id}) in ${worktree}`);
-    const result = await runTirion(task, worktree, deps.builder);
+    const result = await runTirion(task, worktree, deps.builder, sonarFindings);
     const providerNote = result.fellBack ? ` via ${result.provider} fallback` : "";
     const resumeNote = result.retries ? ` after ${result.retries} resume${result.retries === 1 ? "" : "s"}` : "";
     await say(`tirion ${result.kind}${providerNote}${resumeNote} (exit ${result.exitCode}, session ${result.sessionId || "?"}); saved ${result.resultPath}${result.error ? `; error: ${result.error}` : ""}`);
@@ -379,16 +398,20 @@ export async function gatekeeperStep(deps: CrewDeps, start: Task): Promise<StepO
       task = await deps.store.mark(task.id, { status: "failed", reason: "nothing to publish: the task has no worktree" });
       return { ok: false, task };
     }
+    const added = await deps.git.addedLines(task.worktree, task.base ?? "main");
     const scan = await runSecretsScan(task.worktree, {
       exec: deps.builder.exec ?? defaultExec,
       tirionBin: deps.builder.tirionBin,
       env: minimalEnv(deps.builder.sourceEnv),
+      added,
     });
     if (!scan.available) {
       await deps.log.log("gatekeeper", "guardrail: secrets scan unavailable", task.id);
     } else if (scan.blocked) {
       task = await deps.store.mark(task.id, { status: "failed", reason: `guardrail: secrets scan found ${scan.summary}` });
       return { ok: false, task };
+    } else if (scan.warning) {
+      await deps.log.log("gatekeeper", `guardrail: secrets scan warning: ${scan.warning}`, task.id);
     }
     const pr = await deps.git.publish(task.repo, task.id, `nightlist: ${task.title}`, prBody(task));
     await deps.log.log("gatekeeper", `${pr.created ? "opened" : "reused"} draft PR ${pr.url}`, task.id);

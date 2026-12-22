@@ -1,15 +1,22 @@
 // The Builder: runs Tirion headless in a task's worktree and commits what it changed.
 //
-//   tirion --prompt @task.md --format result-json --prompt-permission-mode fail-on-ask \
+//   tirion --prompt @task.md --format result-json --prompt-permission-mode allow-and-record \
 //          --session-id nl-<task id> --resume-existing --cd <worktree> --timeout <seconds>
 //
 // `--session-id` + `--resume-existing` mean a killed build picks its Tirion session back up.
+// `allow-and-record` lets Tirion answer its own ordinary permission questions instead of ending
+// the run; we never pass --allow-network, so network requests stay refused either way.
+// A dropped reply (exit 75, or an error that says the stream disconnected or Claude Code stopped
+// before it answered) gets up to 4 tries in the same session, waiting 30s/60s/120s between them.
+// If every try in that session drops, one fresh session (`nl-<task id>-r2`) gets a single try with
+// the full task prompt plus a note to check `git status` first. A fallback profile, when
+// configured, still runs after that.
 import { execFile } from "node:child_process";
-import { mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { repoRoot } from "./config.ts";
 import { parseJsonOutput } from "./py.ts";
-import type { CommitInfo, SonarIssue, Task } from "./types.ts";
+import type { CommitInfo, SonarFindings, SonarIssue, Task } from "./types.ts";
 
 export interface ExecResult {
   /** null when the process could not start or was killed by a signal. */
@@ -41,6 +48,8 @@ export interface BuildResult {
   retries?: number;
   provider?: string;
   fellBack?: boolean;
+  /** Set when every try in the original session dropped and one fresh session was started. */
+  freshSession?: boolean;
 }
 
 export interface BuilderDeps {
@@ -54,8 +63,11 @@ export interface BuilderDeps {
   /** Environment to pick the minimal env from. Defaults to process.env. */
   sourceEnv?: NodeJS.ProcessEnv;
   exec?: ExecFn;
-  /** Tries again on exit 75 (provider unreachable). Default 2 retries. */
+  /** Tries again on a dropped reply (exit 75, or a stream-disconnect / "stopped before it
+   *  answered" error). Default 3 retries (4 tries total in the same session). */
   retries?: number;
+  /** Overrides the wait between in-session retries with one constant delay. Default: 30s, 60s,
+   *  then 120s, longest between the later tries. */
   retryDelayMs?: number;
   sleep?: (ms: number) => Promise<void>;
   fallbackProfile?: string;
@@ -95,7 +107,8 @@ export function minimalEnv(source: NodeJS.ProcessEnv = process.env): Record<stri
 
 /** The brief Tirion gets for a task: short, reads like a note from a careful senior dev. */
 export function renderTaskMd(
-  task: Pick<Task, "id" | "repo" | "title" | "details" | "source" | "rule" | "file" | "line">,
+  task: Pick<Task, "id" | "repo" | "title" | "details" | "source" | "rule" | "file" | "line" | "message">,
+  sonarFindings?: SonarFindings,
 ): string {
   const lines = [
     `# Task ${task.id}`,
@@ -111,7 +124,24 @@ export function renderTaskMd(
   if (task.source === "sonar") {
     lines.push(
       `This came from a SonarQube finding: ${task.rule ?? "?"} at ${task.file ?? "?"}:${task.line ?? "?"}.`,
+      ...(task.message ? [`Message: ${task.message}`] : []),
       "Fix that finding the way the rule's description recommends; don't touch unrelated code.",
+      "",
+    );
+  }
+  if (sonarFindings) {
+    const hasAny = sonarFindings.findings.length > 0 || sonarFindings.failedConditions.length > 0;
+    lines.push(
+      "## What SonarQube reports",
+      "",
+      "Tirion is offline and cannot query SonarQube; these are the current findings on the main branch:",
+      "",
+      ...(hasAny
+        ? [
+            ...sonarFindings.findings.map((f) => `- ${f.rule} (${f.severity}) ${f.file}:${f.line ?? "?"} \u2014 ${f.message}`),
+            ...sonarFindings.failedConditions.map((c) => `- failed gate condition: ${c.metric} is ${c.actual}, threshold ${c.threshold}`),
+          ]
+        : ["SonarQube reports no open findings and no failed gate condition."]),
       "",
     );
   }
@@ -191,7 +221,7 @@ export function interpretTirion(run: ExecResult, resultPath: string): BuildResul
 
   const isRetryableError = reported && (
     reported.toLowerCase().includes("claude code stopped before it answered") ||
-    (reported.toLowerCase().includes("stream") && (reported.toLowerCase().includes("disconnect") || reported.toLowerCase().includes("dropped")))
+    (reported.toLowerCase().includes("stream") && (reported.toLowerCase().includes("disconnect") || reported.toLowerCase().includes("dropped") || reported.toLowerCase().includes("ended before")))
   );
   if (run.spawnError) return { ...base, ok: false, kind: "failed", error: `could not start tirion: ${run.spawnError}` };
   if (run.exitCode === 75 || isRetryableError) {
@@ -204,7 +234,12 @@ export function interpretTirion(run: ExecResult, resultPath: string): BuildResul
 }
 
 /** Write task.md, run Tirion (retrying exit 75), save runs/tasks/<id>/tirion.json. */
-export async function runTirion(task: Task, worktreePath: string, deps: BuilderDeps): Promise<BuildResult> {
+export async function runTirion(
+  task: Task,
+  worktreePath: string,
+  deps: BuilderDeps,
+  sonarFindings?: SonarFindings,
+): Promise<BuildResult> {
   // Tirion runs with --cd <worktree>, so every path it is given must be absolute.
   const root = deps.root ?? repoRoot;
   const worktree = resolve(root, worktreePath);
@@ -213,14 +248,17 @@ export async function runTirion(task: Task, worktreePath: string, deps: BuilderD
   const taskMd = join(dir, "task.md");
   const continueMd = join(dir, "continue.md");
   const resultPath = join(dir, "tirion.json");
-  writeAtomic(taskMd, renderTaskMd(task));
+  const freshMd = join(dir, "fresh.md");
+  const taskMdText = renderTaskMd(task, sonarFindings);
+  writeAtomic(taskMd, taskMdText);
   writeAtomic(continueMd, "The connection dropped. Continue the task exactly where you stopped: check git status and the files you already changed, finish what is missing, run the tests, end with the short summary. Do not redo finished work. Do not commit or push.");
+  writeAtomic(freshMd, `${taskMdText}\nFiles may already be partly changed, so check \`git status\` first and finish the work.\n`);
 
   const baseArgs = [
     "--format",
     "result-json",
     "--prompt-permission-mode",
-    "fail-on-ask",
+    "allow-and-record",
     "--cd",
     worktree,
     "--timeout",
@@ -231,7 +269,10 @@ export async function runTirion(task: Task, worktreePath: string, deps: BuilderD
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const command = deps.tirionBin ?? process.env.TIRION_BIN ?? "tirion";
   const env = minimalEnv(deps.sourceEnv);
-  const maxTries = (deps.retries ?? 2) + 1;
+  const maxTries = (deps.retries ?? 3) + 1;
+  const dropDelaysMs = [30_000, 60_000, 120_000];
+  const delayForTry = (tryNumber: number): number =>
+    deps.retryDelayMs ?? dropDelaysMs[tryNumber - 1] ?? dropDelaysMs[dropDelaysMs.length - 1];
   const history: any[] = [];
 
   const fallbackProfile = deps.fallbackProfile ?? process.env.TIRION_FALLBACK_PROFILE ?? "gemini";
@@ -292,10 +333,34 @@ export async function runTirion(task: Task, worktreePath: string, deps: BuilderD
     writeAtomic(resultPath, JSON.stringify(history, null, 2));
 
     if (result.kind !== "retryable" || attempt === maxTries) break;
-    await sleep(deps.retryDelayMs ?? 30_000);
+    await sleep(delayForTry(attempt));
+  }
+
+  let freshSessionUsed = false;
+  if (result!.kind === "retryable") {
+    const freshArgs = ["--prompt", `@${freshMd}`, "--session-id", `nl-${task.id}-r2`, "--resume-existing", ...baseArgs];
+    const freshRun = await exec(command, freshArgs, { env, timeoutMs: (deps.timeoutSeconds + 120) * 1000 });
+    if (deps.tirionLaunches !== undefined) deps.tirionLaunches++;
+    result = interpretTirion(freshRun, resultPath);
+    attemptsUsed += 1;
+    freshSessionUsed = true;
+
+    history.push({
+      task_id: task.id,
+      attempt: attemptsUsed,
+      fresh_session: true,
+      finished_at: new Date().toISOString(),
+      kind: result.kind,
+      exit_code: freshRun.exitCode,
+      error: result.error ?? null,
+      result: parseJsonOutput(freshRun.stdout) ?? null,
+      stderr_tail: freshRun.stderr.trim().split("\n").slice(-20).join("\n"),
+    });
+    writeAtomic(resultPath, JSON.stringify(history, null, 2));
   }
 
   result!.retries = attemptsUsed - 1;
+  result!.freshSession = freshSessionUsed;
 
   if (!result!.ok && fallbackProfile) {
     const errorText = (result!.error || "").toLowerCase();
@@ -329,6 +394,7 @@ export async function runTirion(task: Task, worktreePath: string, deps: BuilderD
       writeAtomic(resultPath, JSON.stringify(history, null, 2));
       
       fbResult.retries = attemptsUsed - 1;
+      fbResult.freshSession = freshSessionUsed;
       fbResult.provider = fallbackProfile;
       fbResult.fellBack = true;
       return fbResult;
@@ -348,8 +414,24 @@ export function renderSonarFixPrompt(findings: readonly SonarIssue[]): string {
   ].join("\n");
 }
 
+/** Picks which Tirion session a Sonar fix round should resume: `nl-<task id>-r2` when the task's
+ * last saved attempt ran in the fresh session, `nl-<task id>` otherwise (including when
+ * runs/tasks/<id>/tirion.json is missing or unreadable). */
+export function sonarFixSessionId(taskId: string, runsDir: string, root?: string): string {
+  const resultPath = join(taskDir(resolve(root ?? repoRoot, runsDir), taskId), "tirion.json");
+  try {
+    if (!existsSync(resultPath)) return `nl-${taskId}`;
+    const history = JSON.parse(readFileSync(resultPath, "utf8"));
+    const last = Array.isArray(history) ? history[history.length - 1] : undefined;
+    return last && last.fresh_session ? `nl-${taskId}-r2` : `nl-${taskId}`;
+  } catch {
+    return `nl-${taskId}`;
+  }
+}
+
 /**
- * Resume the Builder's Tirion session (`nl-<task id>`) with a SonarQube fix round: write
+ * Resume the Builder's Tirion session (`nl-<task id>`, or `nl-<task id>-r2` when the task's last
+ * attempt ran in the fresh session) with a SonarQube fix round: write
  * runs/tasks/<id>/sonar-round-<n>.md and run Tirion against it with `--resume-existing`.
  */
 export async function runSonarFix(
@@ -369,16 +451,17 @@ export async function runSonarFix(
   const exec = deps.exec ?? defaultExec;
   const command = deps.tirionBin ?? process.env.TIRION_BIN ?? "tirion";
   const env = minimalEnv(deps.sourceEnv);
+  const sessionId = sonarFixSessionId(task.id, deps.runsDir, deps.root);
   const args = [
     "--prompt",
     `@${roundPath}`,
     "--session-id",
-    `nl-${task.id}`,
+    sessionId,
     "--resume-existing",
     "--format",
     "result-json",
     "--prompt-permission-mode",
-    "fail-on-ask",
+    "allow-and-record",
     "--cd",
     worktree,
     "--timeout",

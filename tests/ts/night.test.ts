@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { Crash, formatQueue, gatekeeperStep, intake, planner, prBody, reporter, taskLine } from "../../orchestrator/agents.ts";
-import { newNightState, runNight } from "../../orchestrator/night.ts";
+import { newNightState, nightFinishLine, runNight } from "../../orchestrator/night.ts";
 import { SonarIssue, stepReached } from "../../orchestrator/types.ts";
 import { makeCrew, makeFakeSonar, task } from "./helpers.ts";
 
@@ -28,7 +28,7 @@ describe("a normal night", () => {
 
     // Tirion was called the way the brief says, with the task file and a minimal env.
     const call = crew.tirion.calls()[0];
-    expect(call).toContain("--session-id nl-aa11 --resume-existing --format result-json --prompt-permission-mode fail-on-ask");
+    expect(call).toContain("--session-id nl-aa11 --resume-existing --format result-json --prompt-permission-mode allow-and-record");
     expect(call).toContain(`--cd ${join(crew.dir, "worktrees", "aa11")} --timeout 60`);
     expect(crew.tirion.lastEnv()).not.toMatch(/TELEGRAM|GITHUB_TOKEN|SONAR/);
     const saved = JSON.parse(readFileSync(join(crew.runsDir, "tasks", "aa11", "tirion.json"), "utf8"));
@@ -148,7 +148,9 @@ describe("things going wrong", () => {
     await seed(crew, "aa11");
     crew.tirion.setMode("retry");
     await runNight(crew.deps, { minNightHours: 0 });
-    expect(crew.tirion.calls()).toHaveLength(3); // 1 try + 2 retries
+    // Step 9e gave the Builder more tries: 2 tries in the original session (retries:1 in the test
+    // crew), then 1 fresh session, then 1 fallback-profile attempt once that fresh session also drops.
+    expect(crew.tirion.calls()).toHaveLength(4);
     const t = await crew.deps.store.get("aa11");
     expect(t).toMatchObject({ status: "carried", step: "worktree" });
     expect(t?.reason).toContain("tirion retryable");
@@ -347,13 +349,15 @@ describe("guardrails wired into the night", () => {
     await seed(crew, "aa11");
     crew.tirion.setMode("retry");
     await runNight(crew.deps, { minNightHours: 1, idleWaitMs: 1 });
-    expect(crew.tirion.calls()).toHaveLength(3);
+    // Same Builder retry budget as above: 2 in-session tries + 1 fresh session + 1 fallback attempt.
+    expect(crew.tirion.calls()).toHaveLength(4);
     expect((await crew.deps.store.get("aa11"))?.status).toBe("carried");
   });
 
   it("blocks the PR when the secrets scan finds something, and continues when it is unavailable", async () => {
     const crew = makeCrew();
     await seed(crew, "aa11");
+    crew.git.addedLines = async () => ({ "config.py": [[1, 10]] });
     crew.tirion.setSecretsMode("found");
     await runNight(crew.deps, { minNightHours: 0 });
     const t = await crew.deps.store.get("aa11");
@@ -392,22 +396,83 @@ describe("guardrails wired into the night", () => {
     expect((await crew.deps.store.get("bb22"))?.status).toBe("done");
   });
 
-  it("breaks the circuit after enough consecutive failures and stops starting new tasks", async () => {
-    const previous = process.env.CIRCUIT_BREAKER_FAILURES;
+  it("pauses after enough consecutive failures, then resets the count and carries on with the next task", async () => {
+    const previousFailures = process.env.CIRCUIT_BREAKER_FAILURES;
+    const previousPause = process.env.CIRCUIT_BREAKER_PAUSE_MIN;
     process.env.CIRCUIT_BREAKER_FAILURES = "2";
+    process.env.CIRCUIT_BREAKER_PAUSE_MIN = "30";
     try {
       const crew = makeCrew();
       await seed(crew, "a1", "a2", "a3");
       crew.tirion.setMode("fail");
-      await runNight(crew.deps, { minNightHours: 0 });
+      let waits = 0;
+      await runNight(crew.deps, {
+        minNightHours: 0,
+        idleWaitMs: 600_000,
+        sleep: async (ms) => {
+          waits += 1;
+          if (waits === 3) crew.tirion.setMode("ok");
+        },
+      });
       const tasks = await crew.deps.store.list();
-      expect(tasks.map((t) => t.status)).toEqual(["failed", "failed", "carried"]);
-      expect(tasks[2].reason).toContain("circuit breaker");
-      expect(crew.logText()).toContain("guardrail: circuit breaker after 2 failures in a row");
-      expect(crew.notices.some((n) => n.includes("Circuit breaker"))).toBe(true);
+      expect(tasks.map((t) => t.status)).toEqual(["failed", "failed", "done"]);
+      expect(crew.logText()).toContain("guardrail: circuit breaker: 2 failures in a row, pausing 30 min");
+      expect(crew.logText()).toContain("circuit breaker: resuming after the pause");
+      expect(crew.notices.some((n) => n === "\u26a0\ufe0f Circuit breaker: 2 failures in a row. Pausing 30 min, then carrying on.")).toBe(true);
     } finally {
-      if (previous === undefined) delete process.env.CIRCUIT_BREAKER_FAILURES;
-      else process.env.CIRCUIT_BREAKER_FAILURES = previous;
+      if (previousFailures === undefined) delete process.env.CIRCUIT_BREAKER_FAILURES;
+      else process.env.CIRCUIT_BREAKER_FAILURES = previousFailures;
+      if (previousPause === undefined) delete process.env.CIRCUIT_BREAKER_PAUSE_MIN;
+      else process.env.CIRCUIT_BREAKER_PAUSE_MIN = previousPause;
+    }
+  });
+
+  it("an invalid or negative CIRCUIT_BREAKER_PAUSE_MIN means 30, and 0 means no wait", async () => {
+    const previousFailures = process.env.CIRCUIT_BREAKER_FAILURES;
+    const previousPause = process.env.CIRCUIT_BREAKER_PAUSE_MIN;
+    process.env.CIRCUIT_BREAKER_FAILURES = "1";
+    process.env.CIRCUIT_BREAKER_PAUSE_MIN = "0";
+    try {
+      const crew = makeCrew();
+      await seed(crew, "a1", "a2");
+      crew.tirion.setMode("fail");
+      let waits = 0;
+      await runNight(crew.deps, { minNightHours: 0, sleep: async () => { waits += 1; } });
+      expect(waits).toBe(0);
+      expect(crew.logText()).toContain("pausing 0 min");
+    } finally {
+      if (previousFailures === undefined) delete process.env.CIRCUIT_BREAKER_FAILURES;
+      else process.env.CIRCUIT_BREAKER_FAILURES = previousFailures;
+      if (previousPause === undefined) delete process.env.CIRCUIT_BREAKER_PAUSE_MIN;
+      else process.env.CIRCUIT_BREAKER_PAUSE_MIN = previousPause;
+    }
+  });
+
+  it("stops waiting during the pause when the stop time arrives, and does not log resuming", async () => {
+    const previousFailures = process.env.CIRCUIT_BREAKER_FAILURES;
+    const previousPause = process.env.CIRCUIT_BREAKER_PAUSE_MIN;
+    process.env.CIRCUIT_BREAKER_FAILURES = "1";
+    process.env.CIRCUIT_BREAKER_PAUSE_MIN = "30";
+    try {
+      const crew = makeCrew();
+      await seed(crew, "a1", "a2");
+      crew.tirion.setMode("fail");
+      let waits = 0;
+      await runNight(crew.deps, {
+        minNightHours: 0,
+        idleWaitMs: 600_000,
+        shouldStop: () => waits >= 1,
+        sleep: async () => { waits += 1; },
+      });
+      expect(crew.logText()).not.toContain("circuit breaker: resuming after the pause");
+      const tasks = await crew.deps.store.list();
+      expect(tasks.map((t) => t.status)).toEqual(["failed", "carried"]);
+      expect(tasks[1].reason).toContain("the night ended");
+    } finally {
+      if (previousFailures === undefined) delete process.env.CIRCUIT_BREAKER_FAILURES;
+      else process.env.CIRCUIT_BREAKER_FAILURES = previousFailures;
+      if (previousPause === undefined) delete process.env.CIRCUIT_BREAKER_PAUSE_MIN;
+      else process.env.CIRCUIT_BREAKER_PAUSE_MIN = previousPause;
     }
   });
 
@@ -431,6 +496,230 @@ describe("guardrails wired into the night", () => {
     await seed(crew, "aa11");
     await runNight(crew.deps, { minNightHours: 0 });
     expect((await crew.deps.store.get("aa11"))?.provider).toBe("claude-plan");
+  });
+
+  it("logs idle every 15 minutes instead of once an hour", async () => {
+    const crew = makeCrew();
+    const start = Date.UTC(2026, 11, 21, 22, 0);
+    let clock = start;
+    await runNight(crew.deps, {
+      minNightHours: 1,
+      idleWaitMs: 15 * 60_000,
+      now: () => new Date(clock),
+      shouldStop: () => false,
+      sleep: async (ms) => { clock += ms; },
+    });
+    const idleLines = crew.logText().split("\n").filter((l) => l.includes("idle, nothing left to do"));
+    expect(idleLines.length).toBeGreaterThanOrEqual(3);
+    expect(idleLines.some((l) => l.includes("(15 min into the night)"))).toBe(true);
+  });
+});
+
+describe("retrying a dropped connection tonight", () => {
+  function withRetryLaterMin<T>(value: string, run: () => Promise<T>): Promise<T> {
+    const previous = process.env.RETRY_LATER_MIN;
+    process.env.RETRY_LATER_MIN = value;
+    return run().finally(() => {
+      if (previous === undefined) delete process.env.RETRY_LATER_MIN;
+      else process.env.RETRY_LATER_MIN = previous;
+    });
+  }
+
+  it("retries a task carried over by a dropped connection once the wait has passed, and reports it done", () =>
+    withRetryLaterMin("30", async () => {
+      const crew = makeCrew();
+      await seed(crew, "aa11");
+      crew.tirion.setMode("retry");
+      // Start the fake clock at the real current time: the store stamps updated_at with the real
+      // clock, so a fixed past date would make now() - updated_at negative and the retry wait never pass.
+      const start = Date.now();
+      let clock = start;
+      await runNight(crew.deps, {
+        minNightHours: 0,
+        idleWaitMs: 10 * 60_000,
+        now: () => new Date(clock),
+        shouldStop: () => false,
+        sleep: async (ms) => {
+          clock += ms;
+          if (clock - start >= 30 * 60_000) crew.tirion.setMode("ok");
+        },
+      });
+      expect((await crew.deps.store.get("aa11"))?.status).toBe("done");
+      expect(crew.logText()).toContain("night: trying task aa11 again (attempt 2 tonight)");
+    }));
+
+  it("drops it back to carried if it fails again, and does not try a third time tonight", () =>
+    withRetryLaterMin("30", async () => {
+      const crew = makeCrew();
+      await seed(crew, "aa11");
+      crew.tirion.setMode("retry");
+      // Start the fake clock at the real current time: the store stamps updated_at with the real
+      // clock, so a fixed past date would make now() - updated_at negative and the retry wait never pass.
+      const start = Date.now();
+      let clock = start;
+      await runNight(crew.deps, {
+        minNightHours: 0,
+        idleWaitMs: 10 * 60_000,
+        now: () => new Date(clock),
+        shouldStop: () => clock - start >= 70 * 60_000,
+        sleep: async (ms) => { clock += ms; },
+      });
+      const task1 = await crew.deps.store.get("aa11");
+      expect(task1?.status).toBe("carried");
+      expect(task1?.reason).toContain("tirion retryable");
+      const lines = crew.logText().split("\n").filter((l) => l.includes("trying task aa11 again"));
+      expect(lines.length).toBe(1);
+    }));
+
+  it("does not retry a task that failed for another reason", () =>
+    withRetryLaterMin("30", async () => {
+      const crew = makeCrew();
+      await seed(crew, "aa11");
+      crew.tirion.setMode("fail");
+      // Start the fake clock at the real current time: the store stamps updated_at with the real
+      // clock, so a fixed past date would make now() - updated_at negative and the retry wait never pass.
+      const start = Date.now();
+      let clock = start;
+      await runNight(crew.deps, {
+        minNightHours: 0,
+        idleWaitMs: 10 * 60_000,
+        now: () => new Date(clock),
+        shouldStop: () => clock - start >= 70 * 60_000,
+        sleep: async (ms) => { clock += ms; },
+      });
+      expect((await crew.deps.store.get("aa11"))?.status).toBe("failed");
+      expect(crew.logText()).not.toContain("trying task aa11 again");
+    }));
+
+  it("waits for RETRY_LATER_MIN before trying again", () =>
+    withRetryLaterMin("30", async () => {
+      const crew = makeCrew();
+      await seed(crew, "aa11");
+      crew.tirion.setMode("retry");
+      // Start the fake clock at the real current time: the store stamps updated_at with the real
+      // clock, so a fixed past date would make now() - updated_at negative and the retry wait never pass.
+      const start = Date.now();
+      let clock = start;
+      let slept = 0;
+      await runNight(crew.deps, {
+        minNightHours: 0,
+        idleWaitMs: 10 * 60_000,
+        now: () => new Date(clock),
+        shouldStop: () => clock - start >= 20 * 60_000,
+        sleep: async (ms) => {
+          slept += 1;
+          clock += ms;
+        },
+      });
+      expect(slept).toBeGreaterThan(0);
+      expect((await crew.deps.store.get("aa11"))?.status).toBe("carried");
+      expect(crew.logText()).not.toContain("trying task aa11 again");
+    }));
+
+  it("does nothing once the stop time has passed", () =>
+    withRetryLaterMin("30", async () => {
+      const crew = makeCrew();
+      await seed(crew, "aa11");
+      crew.tirion.setMode("retry");
+      await runNight(crew.deps, { minNightHours: 0, shouldStop: () => true });
+      expect((await crew.deps.store.get("aa11"))?.status).toBe("carried");
+      expect(crew.logText()).not.toContain("trying task aa11 again");
+    }));
+
+  it("a restart does not give the task a second extra try the same night", () =>
+    withRetryLaterMin("1", async () => {
+      const crew = makeCrew();
+      await seed(crew, "aa11");
+      crew.tirion.setMode("retry");
+      // Start the fake clock at the real current time (the store stamps updated_at with the real
+      // clock), but nudge it at least an hour past the most recent nightKeyFor boundary (12:00 UTC):
+      // this test's whole run, including the restart, only advances the clock by a few minutes, so
+      // staying >=1h clear of that boundary keeps both runs in the same night key whatever hour the
+      // real day it is when this test runs.
+      const real = Date.now();
+      const boundary = new Date(real);
+      boundary.setUTCHours(12, 0, 0, 0);
+      if (boundary.getTime() > real) boundary.setUTCDate(boundary.getUTCDate() - 1);
+      const start = Math.max(real, boundary.getTime() + 3_600_000);
+      let clock = start;
+      const now = () => new Date(clock);
+      const sleep = async (ms: number) => { clock += ms; };
+      const shouldStop = () => false;
+      await runNight(crew.deps, { minNightHours: 0, idleWaitMs: 10 * 60_000, now, shouldStop, sleep });
+      expect((await crew.deps.store.get("aa11"))?.status).toBe("carried");
+      // restart: a fresh process, a fresh NightState, the same queue file
+      await runNight(crew.deps, { resume: true, minNightHours: 0, idleWaitMs: 10 * 60_000, now, shouldStop, sleep });
+      const lines = crew.logText().split("\n").filter((l) => l.includes("trying task aa11 again"));
+      expect(lines.length).toBe(1);
+    }));
+
+  it("RETRY_LATER_MIN=0 turns retries off", () =>
+    withRetryLaterMin("0", async () => {
+      const crew = makeCrew();
+      await seed(crew, "aa11");
+      crew.tirion.setMode("retry");
+      // Start the fake clock at the real current time: the store stamps updated_at with the real
+      // clock, so a fixed past date would make now() - updated_at negative and the retry wait never pass.
+      const start = Date.now();
+      let clock = start;
+      await runNight(crew.deps, {
+        minNightHours: 0,
+        idleWaitMs: 10 * 60_000,
+        now: () => new Date(clock),
+        shouldStop: () => clock - start >= 70 * 60_000,
+        sleep: async (ms) => { clock += ms; },
+      });
+      expect((await crew.deps.store.get("aa11"))?.status).toBe("carried");
+      expect(crew.logText()).not.toContain("trying task aa11 again");
+    }));
+});
+
+describe("the last log line of a run", () => {
+  it("builds the line from only this run's results", () => {
+    const line = nightFinishLine(
+      [{ status: "done" }, { status: "done" }, { status: "failed" }, { status: "carried" }],
+      (6 * 60 + 9) * 60_000,
+      "completed",
+    );
+    expect(line).toBe("Night shift finished, status=completed, 6h09m, 2 done, 1 failed, 1 carried");
+  });
+
+  it("adds the circuit breaker pause count", () => {
+    const line = nightFinishLine([{ status: "done" }], 60_000, "completed", 1);
+    expect(line).toContain("(circuit breaker paused it 1x)");
+  });
+
+  it("logs the line for a completed run", async () => {
+    const crew = makeCrew();
+    await seed(crew, "aa11");
+    await runNight(crew.deps, { minNightHours: 0 });
+    const lines = crew.logText().trim().split("\n");
+    expect(lines.at(-1)).toMatch(/Night shift finished, status=completed, \d+h\d\dm, 1 done, 0 failed, 0 carried/);
+  });
+
+  it("logs status=failed and rethrows when the run ends with an error", async () => {
+    const crew = makeCrew();
+    const originalList = crew.deps.store.list.bind(crew.deps.store);
+    let calls = 0;
+    crew.deps.store.list = (async () => {
+      calls += 1;
+      if (calls > 1) throw new Error("boom");
+      return originalList();
+    }) as typeof crew.deps.store.list;
+    await expect(runNight(crew.deps, { minNightHours: 0 })).rejects.toThrow("boom");
+    const lines = crew.logText().trim().split("\n");
+    expect(lines.at(-1)).toContain("status=failed");
+  });
+
+  it("writes no finish line when the run is killed (a Crash)", async () => {
+    const crew = makeCrew({
+      afterStep: (_id, step) => {
+        if (step === "worktree") throw new Crash("killed");
+      },
+    });
+    await seed(crew, "aa11");
+    await expect(runNight(crew.deps, { minNightHours: 0 })).rejects.toBeInstanceOf(Crash);
+    expect(crew.logText()).not.toContain("Night shift finished");
   });
 });
 
@@ -609,6 +898,36 @@ describe("Gatekeeper", () => {
     expect(result.task.status).toBe("done");
     expect(result.task.gate).toBe("passed");
     
+    expect(crew.git.published).toEqual([]);
+  });
+
+  it("opens the PR anyway when the secrets scan only warns of a scan problem", async () => {
+    const crew = makeCrew();
+    await seed(crew, "aa11");
+    const worktree = mkdtempSync(join(tmpdir(), "nl-wt-"));
+    const t = await crew.deps.store.mark("aa11", { worktree });
+    crew.git.addedLines = async () => ({ "config.py": [[1, 10]] });
+    crew.tirion.setSecretsMode("problem");
+
+    const result = await gatekeeperStep(crew.deps, t);
+    expect(result.ok).toBe(true);
+    expect(result.task.step).toBe("pr_opened");
+    expect(crew.git.published).toEqual(["aa11"]);
+    expect(crew.logText()).toContain("guardrail: secrets scan warning:");
+  });
+
+  it("fails the task and never opens the PR when a finding sits on an added line", async () => {
+    const crew = makeCrew();
+    await seed(crew, "aa11");
+    const worktree = mkdtempSync(join(tmpdir(), "nl-wt-"));
+    const t = await crew.deps.store.mark("aa11", { worktree });
+    crew.git.addedLines = async () => ({ "config.py": [[1, 5]] });
+    crew.tirion.setSecretsMode("found");
+
+    const result = await gatekeeperStep(crew.deps, t);
+    expect(result.ok).toBe(false);
+    expect(result.task.status).toBe("failed");
+    expect(result.task.reason).toContain("guardrail: secrets scan found");
     expect(crew.git.published).toEqual([]);
   });
 });

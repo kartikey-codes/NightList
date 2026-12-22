@@ -25,6 +25,8 @@ export interface NewTask {
   rule?: string;
   file?: string;
   line?: number | null;
+  /** The finding's message (the rule's description for this location), when known. */
+  message?: string;
 }
 
 export interface Task extends NewTask {
@@ -41,6 +43,9 @@ export interface Task extends NewTask {
   provider?: string;
   /** SonarQube quality gate outcome, in plain words: "passed", "no SonarQube project", "not analysed in time". */
   gate?: string;
+  /** The night (see `dateKey` of the run's start minus 12h) this task was last given its one extra
+   * same-night retry after a dropped Claude connection, so a restart does not retry it twice. */
+  retried_night?: string;
   added_at?: string;
   updated_at?: string;
 }
@@ -68,6 +73,7 @@ export interface MarkPatch {
   summary?: string;
   provider?: string;
   gate?: string;
+  retriedNight?: string;
 }
 
 /** The task queue (nightlist/queue.py). */
@@ -105,12 +111,26 @@ export interface SonarIssue {
   message: string;
 }
 
+export interface SonarFailedCondition {
+  metric: string;
+  actual: string;
+  threshold: string;
+}
+
+/** Open findings on a project's main branch, plus any failed quality gate conditions (nightlist/sonar.py `findings`). */
+export interface SonarFindings {
+  findings: SonarIssue[];
+  failedConditions: SonarFailedCondition[];
+}
+
 /** SonarQube Cloud queries the Gatekeeper and the security lane make (nightlist/sonar.py). */
 export interface SonarOps {
   gate(project: string, pr: string | number): Promise<SonarGateResult>;
   prIssues(project: string, pr: string | number): Promise<SonarIssue[]>;
   /** Open VULNERABILITY issues and TO_REVIEW hotspots on the main branch, most severe first. */
   backlog(project: string, limit: number): Promise<SonarIssue[]>;
+  /** Open findings and failed gate conditions on the main branch, for the Builder's brief. */
+  findings(project: string, limit: number): Promise<SonarFindings>;
 }
 
 export interface WorktreeInfo {
@@ -143,6 +163,8 @@ export interface GitOps {
   revertFile(worktree: string, path: string): Promise<void>;
   /** Takes a draft PR out of draft (`gh pr ready`); the morning report's Approve button. */
   markReady(repo: string, prNumber: string | number): Promise<void>;
+  /** Line ranges (1-based, inclusive) each committed file gained since it left `origin/<base>`. */
+  addedLines(worktree: string, base: string): Promise<Record<string, Array<[number, number]>>>;
 }
 
 /** One line of `nightlist/log.py`'s events.jsonl. */

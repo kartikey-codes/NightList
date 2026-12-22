@@ -9,6 +9,10 @@ organization ``$SONAR_ORGANIZATION``, through an injectable HTTP client so tests
 * ``pr-issues --project KEY --pr N``  open issues and TO_REVIEW security hotspots on a PR.
 * ``backlog --project KEY --limit N``  open VULNERABILITY issues and TO_REVIEW hotspots on the
   main branch, most severe first.
+* ``findings --project KEY --limit N``  open findings on the main branch (vulnerabilities and
+  bugs first, then most severe), plus any failed quality gate conditions with their actual value
+  and threshold. Read-only: used to put real SonarQube findings in a Tirion brief without a Sonar
+  Cloud session.
 
 Without ``SONAR_TOKEN`` set, every command prints ``{"ok": false, "error": "SONAR_TOKEN is not
 set"}`` and exits 0: a missing token must not crash the night.
@@ -169,6 +173,49 @@ class Sonar:
         items.sort(key=_severity_rank, reverse=True)
         return items[:limit]
 
+    def findings(self, project: str, limit: int = 10) -> dict[str, Any]:
+        """Open findings on the project's main branch (vulnerabilities and bugs first, then most
+        severe, first ``limit``), plus any failed quality gate conditions with their actual value
+        and threshold. Fetches up to 100 of each from the server (its own order says nothing about
+        severity or type) so sorting before the ``limit`` cut does not drop a vulnerability behind
+        a page of code smells."""
+        fetch_limit = max(limit, 100)
+        issues_status, issues_data = self._get(
+            "/api/issues/search",
+            {"componentKeys": project, "resolved": "false", "ps": fetch_limit},
+        )
+        if issues_status != 200:
+            raise SonarError(f"issues request failed ({issues_status})")
+        hotspots_status, hotspots_data = self._get(
+            "/api/hotspots/search",
+            {"projectKey": project, "status": "TO_REVIEW", "ps": fetch_limit},
+        )
+        if hotspots_status != 200:
+            raise SonarError(f"hotspots request failed ({hotspots_status})")
+        ranked: list[tuple[int, dict[str, Any]]] = []
+        for issue in issues_data.get("issues", []):
+            priority = 1 if issue.get("type") in ("VULNERABILITY", "BUG") else 0
+            ranked.append((priority, _format_issue(issue, project)))
+        for hotspot in hotspots_data.get("hotspots", []):
+            ranked.append((1, _format_hotspot(hotspot, project)))
+        ranked.sort(key=lambda pair: (pair[0], _severity_rank(pair[1])), reverse=True)
+        findings_list = [item for _, item in ranked][:limit]
+
+        status, gate_data = self._get("/api/qualitygates/project_status", {"projectKey": project})
+        failed_conditions: list[dict[str, Any]] = []
+        if status == 200:
+            conditions = gate_data.get("projectStatus", {}).get("conditions", [])
+            failed_conditions = [
+                {
+                    "metric": condition.get("metricKey", ""),
+                    "actual": condition.get("actualValue", ""),
+                    "threshold": condition.get("errorThreshold", ""),
+                }
+                for condition in conditions
+                if condition.get("status") == "ERROR"
+            ]
+        return {"findings": findings_list, "failed_conditions": failed_conditions}
+
 
 def main(argv: Sequence[str] | None = None, client: Client | None = None) -> int:
     parser = argparse.ArgumentParser(prog="nightlist.sonar")
@@ -186,6 +233,10 @@ def main(argv: Sequence[str] | None = None, client: Client | None = None) -> int
     backlog.add_argument("--project", required=True)
     backlog.add_argument("--limit", type=int, default=20)
 
+    findings = sub.add_parser("findings", help="open findings and failed gate conditions on the main branch")
+    findings.add_argument("--project", required=True)
+    findings.add_argument("--limit", type=int, default=10)
+
     args = parser.parse_args(argv)
 
     token = os.environ.get("SONAR_TOKEN", "").strip()
@@ -199,8 +250,10 @@ def main(argv: Sequence[str] | None = None, client: Client | None = None) -> int
             result: dict[str, Any] = sonar.gate(args.project, args.pr)
         elif args.command == "pr-issues":
             result = {"issues": sonar.pr_issues(args.project, args.pr)}
-        else:
+        elif args.command == "backlog":
             result = {"issues": sonar.backlog(args.project, args.limit)}
+        else:
+            result = sonar.findings(args.project, args.limit)
     except SonarError as exc:
         print(json.dumps({"ok": False, "error": str(exc)}))
         return 1

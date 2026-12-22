@@ -30,7 +30,7 @@ from nightlist.state import JsonStore
 STATUSES = ("queued", "running", "built", "pr_opened", "done", "failed", "carried")
 IN_FLIGHT = ("running", "built", "pr_opened")
 STEPS = ("worktree", "tirion", "built", "pr_opened", "gate_waiting", "gate_passed")
-EXTRA_FIELDS = ("branch", "base", "worktree", "pr_url", "pr_number", "reason", "summary", "provider", "gate")
+EXTRA_FIELDS = ("branch", "base", "worktree", "pr_url", "pr_number", "reason", "summary", "provider", "gate", "retried_night")
 
 
 class QueueError(ValueError):
@@ -102,7 +102,7 @@ class TaskQueue:
                     "added_at": _now(),
                     "updated_at": _now(),
                 }
-                for key in ("source", "rule", "file", "line"):
+                for key in ("source", "rule", "file", "line", "message"):
                     if task.get(key) is not None:
                         new_task[key] = task[key]
                 data["tasks"].append(new_task)

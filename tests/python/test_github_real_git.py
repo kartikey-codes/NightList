@@ -103,3 +103,101 @@ def test_the_default_branch_can_never_be_pushed(world):
     gh.create_worktree(repo, "t2")
     with pytest.raises(GitHubError, match="refusing to push"):
         gh.push_branch(targets / ".worktrees" / "t2", "main")
+
+
+def test_added_lines_reports_ranges_since_base_and_skips_deletes_and_symlinks(world, tmp_path):
+    gh, repo, origin, _calls, targets = world
+
+    # seed origin/main with files that already existed before the task's branch diverged
+    seed2 = tmp_path / "seed2"
+    git(tmp_path, "clone", str(origin), str(seed2))
+    (seed2 / "a [b].txt").write_text("one\ntwo\nthree\n")
+    (seed2 / "to delete.txt").write_text("bye\n")
+    git(seed2, "add", "-A")
+    git(seed2, "commit", "-m", "seed extra files")
+    git(seed2, "push", "origin", "main")
+
+    gh.create_worktree(repo, "t3")
+    worktree = targets / ".worktrees" / "t3"
+
+    git(worktree, "rm", "to delete.txt")
+    (worktree / "binary.bin").write_bytes(b"\x00\x01\x02binary")
+    (worktree / "link.txt").symlink_to("a [b].txt")
+    (worktree / "a [b].txt").write_text("one\ntwo\nthree\nfour\nfive\n")
+    gh.commit_all(worktree, "nightlist(t3): more edits", "main")
+
+    files = gh.added_lines(worktree, "main")
+    assert files["a [b].txt"] == [[4, 5]]
+    assert files["binary.bin"] == []
+    assert "to delete.txt" not in files
+    assert "link.txt" not in files
+
+
+def test_added_lines_handles_spaced_folders_and_quoted_paths(world, tmp_path):
+    gh, repo, origin, _calls, targets = world
+
+    seed2 = tmp_path / "seed2"
+    git(tmp_path, "clone", str(origin), str(seed2))
+    (seed2 / "x b").mkdir()
+    (seed2 / "x b" / "y.py").write_text("one\n")
+    git(seed2, "add", "-A")
+    git(seed2, "commit", "-m", "seed a spaced folder")
+    git(seed2, "push", "origin", "main")
+
+    gh.create_worktree(repo, "t5")
+    worktree = targets / ".worktrees" / "t5"
+
+    (worktree / "x b" / "y.py").write_text("one\ntwo\n")
+    quoted_name = 'weird"name.py'
+    (worktree / quoted_name).write_text("a\n")
+    gh.commit_all(worktree, "nightlist(t5): spaced and quoted paths", "main")
+
+    files = gh.added_lines(worktree, "main")
+    assert files["x b/y.py"] == [[2, 2]]
+    assert files[quoted_name] == [[1, 1]]
+
+
+def test_added_lines_handles_a_regular_file_turned_symlink(world, tmp_path):
+    gh, repo, origin, _calls, targets = world
+
+    seed2 = tmp_path / "seed3"
+    git(tmp_path, "clone", str(origin), str(seed2))
+    (seed2 / "a.py").write_text("keep\n")
+    (seed2 / "b.py").write_text("one\n")
+    git(seed2, "add", "-A")
+    git(seed2, "commit", "-m", "seed a.py and b.py")
+    git(seed2, "push", "origin", "main")
+
+    gh.create_worktree(repo, "t6")
+    worktree = targets / ".worktrees" / "t6"
+
+    (worktree / "a.py").unlink()
+    (worktree / "a.py").symlink_to("b.py")
+    (worktree / "b.py").write_text("one\ntwo\n")
+    gh.commit_all(worktree, "nightlist(t6): a.py becomes a symlink", "main")
+
+    files = gh.added_lines(worktree, "main")
+    assert files["b.py"] == [[2, 2]]
+    assert "a.py" not in files
+
+
+def test_commit_all_never_stages_node_modules(world):
+    gh, repo, _origin, _calls, targets = world
+    gh.create_worktree(repo, "t4")
+    worktree = targets / ".worktrees" / "t4"
+
+    (worktree / "node_modules").mkdir()
+    (worktree / "node_modules" / "pkg.js").write_text("junk\n")
+    (worktree / "pkg" / "node_modules").mkdir(parents=True)
+    (worktree / "pkg" / "node_modules" / "nested.js").write_text("junk\n")
+
+    commit = gh.commit_all(worktree, "nightlist(t4): nothing but node_modules", "main")
+    assert commit["committed"] is False and commit["ahead"] == 0
+    status = subprocess.run(["git", "status", "--porcelain"], cwd=worktree, capture_output=True, text=True).stdout
+    assert "node_modules" in status
+
+    (worktree / "app.py").write_text("print('hi')\n")
+    commit2 = gh.commit_all(worktree, "nightlist(t4): add app", "main")
+    assert commit2["committed"] is True and commit2["ahead"] == 1
+    tracked = subprocess.run(["git", "ls-tree", "-r", "--name-only", "HEAD"], cwd=worktree, capture_output=True, text=True).stdout
+    assert "node_modules" not in tracked and "app.py" in tracked

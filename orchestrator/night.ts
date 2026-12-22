@@ -17,6 +17,7 @@ import {
 } from "@future-agi/omega-core";
 import { Crash, builderStep, gatekeeperStep, oneLine, planner, reporter } from "./agents.ts";
 import type { CrewDeps } from "./agents.ts";
+import { dateKey } from "./scheduler.ts";
 import { IN_FLIGHT } from "./types.ts";
 import type { NewTask, Task } from "./types.ts";
 
@@ -62,6 +63,62 @@ export interface NightResult {
 interface RunContext {
   order: Task[];
   crash?: Crash;
+  results?: Array<{ id: string; status: string }>;
+  pausedCount?: number;
+}
+
+/** Format a duration like "6h09m" (minutes always two digits). */
+export function formatNightDuration(ms: number): string {
+  const totalMinutes = Math.max(0, Math.floor(ms / 60_000));
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  return `${hours}h${String(minutes).padStart(2, "0")}m`;
+}
+
+/** Build the last log line of a run: counts cover only the tasks this run worked on. */
+export function nightFinishLine(
+  results: Array<{ status: string }>,
+  durationMs: number,
+  status: "completed" | "failed",
+  pausedCount = 0,
+): string {
+  let done = 0;
+  let failed = 0;
+  let carried = 0;
+  for (const result of results) {
+    if (result.status === "done") done += 1;
+    else if (result.status === "failed") failed += 1;
+    else if (result.status === "carried") carried += 1;
+  }
+  const pauseSuffix = pausedCount > 0 ? ` (circuit breaker paused it ${pausedCount}x)` : "";
+  return `Night shift finished, status=${status}, ${formatNightDuration(durationMs)}, ${done} done, ${failed} failed, ${carried} carried${pauseSuffix}`;
+}
+
+/** Default/invalid CIRCUIT_BREAKER_PAUSE_MIN falls back to 30; 0 means no wait. */
+function circuitBreakerPauseMinutes(): number {
+  const raw = parseInt(process.env.CIRCUIT_BREAKER_PAUSE_MIN ?? "30", 10);
+  if (!Number.isFinite(raw) || raw < 0) return 30;
+  return raw;
+}
+
+/** Default/invalid RETRY_LATER_MIN falls back to 30 minutes; 0 turns off same-night retries. */
+function retryLaterMinutes(): number {
+  const raw = parseInt(process.env.RETRY_LATER_MIN ?? "30", 10);
+  if (!Number.isFinite(raw) || raw < 0) return 30;
+  return raw;
+}
+
+/** True for a task carried over only because the Claude connection to Tirion kept dropping (not a
+ * guardrail, a failed gate, no changes, or any other reason). */
+function droppedConnection(task: Task): boolean {
+  return task.status === "carried" && (task.reason ?? "").startsWith("tirion retryable:");
+}
+
+/** The night a run belongs to: the date of its start time minus 12 hours, so a run that starts
+ * after midnight still belongs to the night before (and a restart after midnight does not count as
+ * a new night for the same-night retry limit). */
+function nightKeyFor(startedAt: Date): string {
+  return dateKey(new Date(startedAt.getTime() - 12 * 3_600_000));
 }
 
 /** One short Telegram line for a task that did not finish; the full reason is in the log. */
@@ -129,10 +186,26 @@ function crewTools(deps: CrewDeps, options: NightOptions, ctx: RunContext): Tool
       inputSchema: { count: "string" },
       execute: async () => {
         const results: Array<{ id: string; status: string }> = [];
+        ctx.results = results;
         const cbFailures = parseInt(process.env.CIRCUIT_BREAKER_FAILURES ?? "3", 10);
         let consecutiveFailures = 0;
-        let circuitBroken = false;
+        let pauseUntil: number | null = null;
         let stoppedForNight = false;
+        const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+        const retryLaterMin = retryLaterMinutes();
+        const nightKey = nightKeyFor(state.startedAt ?? now());
+        const notRetriedTonight = (t: Task) => t.retried_night !== nightKey;
+        const dueForRetry = (tasks: Task[]): Task | undefined =>
+          retryLaterMin > 0
+            ? tasks.find(
+                (t) =>
+                  droppedConnection(t) &&
+                  notRetriedTonight(t) &&
+                  now().getTime() - new Date(t.updated_at ?? 0).getTime() >= retryLaterMin * 60_000,
+              )
+            : undefined;
+        const anyPendingRetry = (tasks: Task[]): boolean =>
+          retryLaterMin > 0 && tasks.some((t) => droppedConnection(t) && notRetriedTonight(t));
 
         const runOrder = async (order: Task[]): Promise<void> => {
           const total = order.length;
@@ -140,6 +213,25 @@ function crewTools(deps: CrewDeps, options: NightOptions, ctx: RunContext): Tool
             const fresh = (await deps.store.get(planned.id)) ?? planned;
             if (fresh.status === "done" || fresh.status === "failed") continue;
             const resuming = IN_FLIGHT.includes(fresh.status);
+            if (pauseUntil !== null && !resuming) {
+              // Any time already spent idle-waiting or working other tasks since the breaker tripped
+              // counts against the pause: wait only what is left of it, not the full length again.
+              let remaining = Math.max(0, pauseUntil - now().getTime());
+              pauseUntil = null;
+              let interrupted = false;
+              while (remaining > 0) {
+                if (options.shouldStop?.()) {
+                  interrupted = true;
+                  break;
+                }
+                const step = Math.min(remaining, options.idleWaitMs ?? 600_000);
+                await sleep(step);
+                remaining -= step;
+              }
+              if (!interrupted) {
+                await deps.log.log("supervisor", "circuit breaker: resuming after the pause");
+              }
+            }
             const usageCap = parseInt(process.env.NIGHT_MAX_TIRION_RUNS ?? "40", 10);
             if (!resuming && deps.builder.tirionLaunches !== undefined && deps.builder.tirionLaunches >= usageCap) {
                 const fallbackDisabled = process.env.TIRION_FALLBACK_PROFILE === "";
@@ -159,13 +251,6 @@ function crewTools(deps: CrewDeps, options: NightOptions, ctx: RunContext): Tool
                     return;
                 }
             }
-            if (!resuming && circuitBroken) {
-                if (!options.only) {
-                    await deps.store.carry(`circuit breaker: ${cbFailures} failures in a row`);
-                }
-                stoppedForNight = true;
-                return;
-            }
             if (!resuming && options.shouldStop?.()) {
               if (!options.only) {
                 const carried = await deps.store.carry("the night ended (stop time) before this task started");
@@ -181,12 +266,17 @@ function crewTools(deps: CrewDeps, options: NightOptions, ctx: RunContext): Tool
             const finished = await runTask(deps, fresh);
             state.finished += 1;
             state.current = null;
-            results.push({ id: finished.id, status: finished.status });
+            const existingResult = results.findIndex((r) => r.id === finished.id);
+            if (existingResult >= 0) results[existingResult] = { id: finished.id, status: finished.status };
+            else results.push({ id: finished.id, status: finished.status });
             consecutiveFailures = finished.status === "failed" ? consecutiveFailures + 1 : 0;
-            if (!circuitBroken && consecutiveFailures >= cbFailures) {
-              circuitBroken = true;
-              await deps.log.log("supervisor", `guardrail: circuit breaker after ${consecutiveFailures} failures in a row`);
-              await deps.notify(`\u26a0\ufe0f Circuit breaker: ${consecutiveFailures} failures in a row. No new tasks will start tonight.`).catch(() => undefined);
+            if (consecutiveFailures >= cbFailures) {
+              consecutiveFailures = 0;
+              const pauseMin = circuitBreakerPauseMinutes();
+              pauseUntil = now().getTime() + pauseMin * 60_000;
+              ctx.pausedCount = (ctx.pausedCount ?? 0) + 1;
+              await deps.log.log("supervisor", `guardrail: circuit breaker: ${cbFailures} failures in a row, pausing ${pauseMin} min`);
+              await deps.notify(`\u26a0\ufe0f Circuit breaker: ${cbFailures} failures in a row. Pausing ${pauseMin} min, then carrying on.`).catch(() => undefined);
             }
           }
         };
@@ -194,16 +284,33 @@ function crewTools(deps: CrewDeps, options: NightOptions, ctx: RunContext): Tool
         try {
           await runOrder(ctx.order);
           // The queue ran dry before MIN_NIGHT_HOURS: the security lane gives the night more to do.
+          // A task carried only because the Claude connection kept dropping gets one more try tonight too.
           const minMs = (options.minNightHours ?? 0) * 3_600_000;
-          const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
           const startedAt = state.startedAt ?? now();
-          let lastIdleHour = -1;
-          while (!options.only && !stoppedForNight && !options.shouldStop?.() && now().getTime() - startedAt.getTime() < minMs) {
+          let lastIdleQuarterHour = -1;
+          while (
+            !options.only &&
+            !stoppedForNight &&
+            !options.shouldStop?.() &&
+            (now().getTime() - startedAt.getTime() < minMs || anyPendingRetry(await deps.store.list()))
+          ) {
             const queued = (await deps.store.list()).filter((task) => task.status === "queued");
             if (queued.length) {
               const more = (await planner(deps)).filter((task) => task.status === "queued");
               if (!more.length) break;
               await runOrder(more);
+              continue;
+            }
+            const retryCandidate = dueForRetry(await deps.store.list());
+            if (retryCandidate) {
+              // Requeue it the way /retry does (clears the reason, keeps step/worktree/branch/attempts),
+              // then run it through the same path as any other task: worktree and Tirion session resume.
+              await deps.store.mark(retryCandidate.id, { status: "failed", retriedNight: nightKey });
+              const { requeued } = await deps.store.requeue([retryCandidate.id]);
+              if (requeued.length) {
+                await deps.log.log("supervisor", `night: trying task ${retryCandidate.id} again (attempt 2 tonight)`, retryCandidate.id);
+                await runOrder(requeued);
+              }
               continue;
             }
             const pulled = options.pullSecurityWork ? await options.pullSecurityWork() : null;
@@ -215,10 +322,11 @@ function crewTools(deps: CrewDeps, options: NightOptions, ctx: RunContext): Tool
             // Only a night with a stop time waits; a daytime /run or resume ends when the work does.
             if (!options.shouldStop) break;
             // Nothing to do right now: wait and look again (new Telegram tasks, new findings).
-            const elapsedHours = Math.floor((now().getTime() - startedAt.getTime()) / 3_600_000);
-            if (elapsedHours !== lastIdleHour) {
-              lastIdleHour = elapsedHours;
-              await deps.log.log("supervisor", "idle, nothing left to do");
+            const elapsedMinutes = Math.floor((now().getTime() - startedAt.getTime()) / 60_000);
+            const quarterHour = Math.floor(elapsedMinutes / 15);
+            if (quarterHour !== lastIdleQuarterHour) {
+              lastIdleQuarterHour = quarterHour;
+              await deps.log.log("supervisor", `idle, nothing left to do (${elapsedMinutes} min into the night)`);
             }
             await sleep(options.idleWaitMs ?? 600_000);
           }
@@ -298,7 +406,15 @@ export async function runNight(deps: CrewDeps, options: NightOptions = {}): Prom
     if (options.morningReportAt) {
       await deps.notify(`\ud83c\udf19 night finished, report at ${options.morningReportAt}`).catch(() => undefined);
     }
+    await deps.log.log("supervisor", nightFinishLine(ctx.results ?? [], now().getTime() - (state.startedAt ?? now()).getTime(), "completed", ctx.pausedCount ?? 0));
     return { status: run.status, order: ctx.order.map((task) => task.id), report };
+  } catch (error) {
+    if (!(error instanceof Crash)) {
+      await deps.log
+        .log("supervisor", nightFinishLine(ctx.results ?? [], now().getTime() - (state.startedAt ?? now()).getTime(), "failed", ctx.pausedCount ?? 0))
+        .catch(() => undefined);
+    }
+    throw error;
   } finally {
     state.running = false;
     state.current = null;

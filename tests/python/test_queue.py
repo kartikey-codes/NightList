@@ -25,6 +25,15 @@ def test_add_validates(tmp_path):
         TaskQueue(tmp_path / "t.json").add([{"id": "x", "repo": "r"}])
 
 
+def test_message_survives_add_get_and_mark(tmp_path):
+    q = TaskQueue(tmp_path / "t.json")
+    q.add([task("a", source="sonar", rule="python:S1", file="x.py", line=1, message="fix this")])
+    assert q.get("a")["message"] == "fix this"
+    marked = q.mark("a", "running", "worktree")
+    assert marked["message"] == "fix this"
+    assert q.get("a")["message"] == "fix this"
+
+
 def test_next_prefers_in_flight_then_queued_then_carried(tmp_path):
     q = TaskQueue(tmp_path / "t.json")
     assert q.next() is None

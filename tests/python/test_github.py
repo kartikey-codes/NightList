@@ -197,10 +197,11 @@ def test_real_runner_runs_and_reports_errors(tmp_path):
         github.make_runner(None, timeout=1)(["python3", "-c", "import time; time.sleep(5)"], None)
 
 
-def test_cli(tmp_path, capsys):
+def test_cli(tmp_path, capsys, monkeypatch):
+    monkeypatch.chdir(tmp_path)
     reg = tmp_path / "repos.yaml"
     reg.write_text("repos:\n  - name: app\n    github: me/app\n")
-    base = ["--repos", str(reg)]
+    base = ["--repos", "repos.yaml"]
     gh, fake = make(
         tmp_path,
         ("symbolic-ref", CmdResult(0, "origin/main")),
@@ -224,6 +225,6 @@ def test_cli(tmp_path, capsys):
         assert key in json.loads(capsys.readouterr().out)
     assert github.main([*base, "worktree", "--repo", "zzz", "--task", "t"], gh) == 1
     assert "unknown repo" in json.loads(capsys.readouterr().out)["error"]
-    assert github.main(["--repos", str(tmp_path / "no.yaml"), "ensure-clone", "--repo", "app"], gh) == 1
+    assert github.main(["--repos", "no.yaml", "ensure-clone", "--repo", "app"], gh) == 1
     assert github.main([*base, "push", "--worktree", str(tmp_path), "--branch", "main"], gh) == 1
     capsys.readouterr()

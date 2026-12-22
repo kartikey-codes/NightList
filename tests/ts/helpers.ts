@@ -11,6 +11,7 @@ import type {
   NewTask,
   ParsedList,
   PrInfo,
+  SonarFindings,
   SonarGateResult,
   SonarIssue,
   SonarOps,
@@ -18,7 +19,7 @@ import type {
 } from "../../orchestrator/types.ts";
 
 export type TirionMode = "ok" | "nochange" | "fail" | "retry" | "timeout" | "garbage";
-export type SecretsMode = "clean" | "found" | "unavailable";
+export type SecretsMode = "clean" | "found" | "unavailable" | "problem";
 
 // `secrets scan` is handled separately from the build modes above: it logs to its own file so the
 // build-launch counters in tests stay about Tirion build runs only.
@@ -35,7 +36,11 @@ if [ "$1" = "secrets" ] && [ "$2" = "scan" ]; then
     exit 0
   fi
   if [ "$secrets_mode" = "found" ]; then
-    echo "found 1 secret: AWS_SECRET_ACCESS_KEY in config.py"
+    echo '{"data":{"complete":true,"selected_files":1,"findings":[{"path":"config.py","line":3,"name":"AWS_SECRET_ACCESS_KEY"}],"omitted_findings":0,"diagnostics":[]}}'
+    exit 1
+  fi
+  if [ "$secrets_mode" = "problem" ]; then
+    echo '{"data":{"complete":true,"selected_files":1,"findings":[],"omitted_findings":1,"diagnostics":[]}}'
     exit 1
   fi
   exit 0
@@ -129,6 +134,9 @@ export function makeGit(root: string): FakeGit {
     async markReady(repo: string, prNumber: string | number): Promise<void> {
       git.readyCalls.push({ repo, prNumber });
     },
+    async addedLines(): Promise<Record<string, Array<[number, number]>>> {
+      return { "src/app.ts": [[1, 1_000_000]] };
+    },
   };
   return git;
 }
@@ -143,12 +151,16 @@ export interface FakeSonar extends SonarOps {
   issues: SonarIssue[];
   backlogItems: SonarIssue[];
   backlogCalls: Array<{ project: string; limit: number }>;
+  findingsResult: SonarFindings;
+  findingsCalls: Array<{ project: string; limit: number }>;
+  findingsError?: Error;
 }
 
 export function makeFakeSonar(
   gateStatuses: SonarGateResult["status"][] = ["OK"],
   issues: SonarIssue[] = [],
   backlogItems: SonarIssue[] = [],
+  findingsResult: SonarFindings = { findings: [], failedConditions: [] },
 ): FakeSonar {
   const sonar: FakeSonar = {
     gateStatuses,
@@ -156,6 +168,8 @@ export function makeFakeSonar(
     issues,
     backlogItems,
     backlogCalls: [],
+    findingsResult,
+    findingsCalls: [],
     async gate(project, pr) {
       sonar.gateCalls.push({ project, pr });
       const index = Math.min(sonar.gateCalls.length - 1, sonar.gateStatuses.length - 1);
@@ -168,6 +182,11 @@ export function makeFakeSonar(
     async backlog(project, limit) {
       sonar.backlogCalls.push({ project, limit });
       return sonar.backlogItems.slice(0, limit);
+    },
+    async findings(project, limit) {
+      sonar.findingsCalls.push({ project, limit });
+      if (sonar.findingsError) throw sonar.findingsError;
+      return sonar.findingsResult;
     },
   };
   return sonar;

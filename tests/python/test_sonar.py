@@ -190,3 +190,152 @@ def test_main_backlog_prints_issues(monkeypatch, capsys):
     code = sonar.main(["backlog", "--project", PROJECT, "--limit", "5"], client=client)
     assert code == 0
     assert json.loads(capsys.readouterr().out) == {"ok": True, "issues": []}
+
+
+def test_findings_puts_vulnerabilities_and_bugs_before_code_smells():
+    client = FakeClient(
+        (
+            "issues/search",
+            HttpResponse(
+                200,
+                body(
+                    {
+                        "issues": [
+                            {
+                                "rule": "python:S1",
+                                "severity": "BLOCKER",
+                                "type": "CODE_SMELL",
+                                "component": f"{PROJECT}:a.py",
+                                "line": 1,
+                                "message": "smell",
+                            },
+                            {
+                                "rule": "python:S2",
+                                "severity": "MINOR",
+                                "type": "BUG",
+                                "component": f"{PROJECT}:b.py",
+                                "line": 2,
+                                "message": "bug",
+                            },
+                            {
+                                "rule": "python:S3",
+                                "severity": "MAJOR",
+                                "type": "VULNERABILITY",
+                                "component": f"{PROJECT}:c.py",
+                                "line": 3,
+                                "message": "vuln",
+                            },
+                        ]
+                    }
+                ),
+            ),
+        ),
+        ("hotspots/search", HttpResponse(200, body({"hotspots": []}))),
+        (
+            "qualitygates/project_status",
+            HttpResponse(
+                200,
+                body(
+                    {
+                        "projectStatus": {
+                            "status": "ERROR",
+                            "conditions": [
+                                {"metricKey": "new_coverage", "status": "ERROR", "actualValue": "60.0", "errorThreshold": "80.0"},
+                                {"metricKey": "new_bugs", "status": "OK", "actualValue": "0", "errorThreshold": "0"},
+                            ],
+                        }
+                    }
+                ),
+            ),
+        ),
+    )
+    result = Sonar("token", client=client).findings(PROJECT, limit=10)
+    rules = [item["rule"] for item in result["findings"]]
+    assert rules == ["python:S3", "python:S2", "python:S1"]
+    assert result["failed_conditions"] == [{"metric": "new_coverage", "actual": "60.0", "threshold": "80.0"}]
+
+
+def test_findings_respects_limit():
+    client = FakeClient(
+        (
+            "issues/search",
+            HttpResponse(
+                200,
+                body(
+                    {
+                        "issues": [
+                            {"rule": f"python:S{i}", "severity": "MINOR", "type": "CODE_SMELL", "component": f"{PROJECT}:a.py", "line": i, "message": "m"}
+                            for i in range(1, 15)
+                        ]
+                    }
+                ),
+            ),
+        ),
+        ("hotspots/search", HttpResponse(200, body({"hotspots": []}))),
+        ("qualitygates/project_status", HttpResponse(200, body({"projectStatus": {"status": "OK", "conditions": []}}))),
+    )
+    result = Sonar("token", client=client).findings(PROJECT, limit=10)
+    assert len(result["findings"]) == 10
+
+
+def test_findings_fetches_a_wide_enough_page_before_sorting():
+    client = FakeClient(
+        (
+            "issues/search",
+            HttpResponse(
+                200,
+                body(
+                    {
+                        "issues": (
+                            [
+                                {"rule": f"python:S{i}", "severity": "MINOR", "type": "CODE_SMELL", "component": f"{PROJECT}:a.py", "line": i, "message": "m"}
+                                for i in range(1, 26)
+                            ]
+                            + [{"rule": "python:VULN", "severity": "BLOCKER", "type": "VULNERABILITY", "component": f"{PROJECT}:v.py", "line": 1, "message": "v"}]
+                        )
+                    }
+                ),
+            ),
+        ),
+        ("hotspots/search", HttpResponse(200, body({"hotspots": []}))),
+        ("qualitygates/project_status", HttpResponse(200, body({"projectStatus": {"status": "OK", "conditions": []}}))),
+    )
+    result = Sonar("token", client=client).findings(PROJECT, limit=10)
+    assert result["findings"][0]["rule"] == "python:VULN"
+    issues_url = client.calls[0][0]
+    assert "ps=100" in issues_url
+
+
+def test_findings_raises_on_issues_request_failure():
+    client = FakeClient(("issues/search", HttpResponse(401, "")))
+    try:
+        Sonar("token", client=client).findings(PROJECT, limit=10)
+        assert False, "expected SonarError"
+    except SonarError as exc:
+        assert "401" in str(exc)
+        assert "token" not in str(exc)
+
+
+def test_findings_raises_on_hotspots_request_failure():
+    client = FakeClient(
+        ("issues/search", HttpResponse(200, body({"issues": []}))),
+        ("hotspots/search", HttpResponse(500, "")),
+    )
+    try:
+        Sonar("token", client=client).findings(PROJECT, limit=10)
+        assert False, "expected SonarError"
+    except SonarError as exc:
+        assert "500" in str(exc)
+        assert "token" not in str(exc)
+
+
+def test_main_findings_prints_json(monkeypatch, capsys):
+    monkeypatch.setenv("SONAR_TOKEN", "t")
+    client = FakeClient(
+        ("issues/search", HttpResponse(200, body({"issues": []}))),
+        ("hotspots/search", HttpResponse(200, body({"hotspots": []}))),
+        ("qualitygates/project_status", HttpResponse(200, body({"projectStatus": {"status": "OK", "conditions": []}}))),
+    )
+    code = sonar.main(["findings", "--project", PROJECT, "--limit", "10"], client=client)
+    assert code == 0
+    assert json.loads(capsys.readouterr().out) == {"ok": True, "findings": [], "failed_conditions": []}
