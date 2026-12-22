@@ -40,6 +40,24 @@ import type {
 const here = dirname(fileURLToPath(import.meta.url));
 const TONIGHT_FILE = join(here, "..", "demo", "tonight.txt");
 
+/** Resolve `git` once to a fixed absolute path instead of relying on PATH at every call site. */
+function resolveGitPath(): string {
+  for (const candidate of ["/usr/bin/git", "/usr/local/bin/git"]) {
+    if (existsSync(candidate)) return candidate;
+  }
+  throw new Error("git not found at /usr/bin/git or /usr/local/bin/git");
+}
+
+const GIT = resolveGitPath();
+
+/** A fixed, minimal PATH for child processes spawned by the demo, so none of them search PATH. */
+const FIXED_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+
+/** Run `git` at its resolved absolute path, with a fixed PATH env, never through a shell. */
+function runGit(args: string[], cwd: string): Buffer {
+  return execFileSync(GIT, args, { cwd, env: { ...process.env, PATH: FIXED_PATH } });
+}
+
 export interface DemoPaths {
   root: string;
   demoApp: string;
@@ -106,12 +124,12 @@ exit 0
 export function setupDemo(root: string): DemoPaths {
   const demoApp = join(root, "demo-app");
   mkdirSync(demoApp, { recursive: true });
-  execFileSync("git", ["init", "-q", "-b", "main"], { cwd: demoApp });
-  execFileSync("git", ["config", "user.email", "demo@nightlist.local"], { cwd: demoApp });
-  execFileSync("git", ["config", "user.name", "NightList Demo"], { cwd: demoApp });
+  runGit(["init", "-q", "-b", "main"], demoApp);
+  runGit(["config", "user.email", "demo@nightlist.local"], demoApp);
+  runGit(["config", "user.name", "NightList Demo"], demoApp);
   writeFileSync(join(demoApp, "NOTES.md"), "# Tonight's notes\n");
-  execFileSync("git", ["add", "."], { cwd: demoApp });
-  execFileSync("git", ["commit", "-q", "-m", "initial commit"], { cwd: demoApp });
+  runGit(["add", "."], demoApp);
+  runGit(["commit", "-q", "-m", "initial commit"], demoApp);
 
   const dataDir = join(root, "data");
   const runsDir = join(root, "runs");
@@ -144,7 +162,7 @@ function makeDemoGit(paths: DemoPaths): GitOps {
       const worktree = join(paths.root, "worktrees", taskId);
       const branch = `nightlist/${taskId}`;
       if (!existsSync(worktree)) {
-        execFileSync("git", ["worktree", "add", "-q", "-b", branch, worktree, "main"], { cwd: paths.demoApp });
+        runGit(["worktree", "add", "-q", "-b", branch, worktree, "main"], paths.demoApp);
       }
       const state = loadGitState(paths);
       state.worktrees.push(`${repo}:${taskId}`);
@@ -152,11 +170,11 @@ function makeDemoGit(paths: DemoPaths): GitOps {
       return { worktree, branch, base: "main" };
     },
     async commit(worktree: string, message: string): Promise<CommitInfo> {
-      execFileSync("git", ["add", "-A"], { cwd: worktree });
-      const status = execFileSync("git", ["status", "--porcelain"], { cwd: worktree }).toString().trim();
-      if (status) execFileSync("git", ["commit", "-q", "-m", message], { cwd: worktree });
-      const sha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: worktree }).toString().trim();
-      const ahead = Number(execFileSync("git", ["rev-list", "--count", "main..HEAD"], { cwd: worktree }).toString().trim());
+      runGit(["add", "-A"], worktree);
+      const status = runGit(["status", "--porcelain"], worktree).toString().trim();
+      if (status) runGit(["commit", "-q", "-m", message], worktree);
+      const sha = runGit(["rev-parse", "HEAD"], worktree).toString().trim();
+      const ahead = Number(runGit(["rev-list", "--count", "main..HEAD"], worktree).toString().trim());
       const state = loadGitState(paths);
       state.commits.push(message);
       saveGitState(paths, state);
@@ -174,19 +192,19 @@ function makeDemoGit(paths: DemoPaths): GitOps {
       return { url, number, created: true, branch, base: "main" };
     },
     async changedFiles(worktree: string): Promise<string[]> {
-      return execFileSync("git", ["diff", "--name-only", "main"], { cwd: worktree })
+      return runGit(["diff", "--name-only", "main"], worktree)
         .toString()
         .split("\n")
         .map((line) => line.trim())
         .filter(Boolean);
     },
     async diffStat(worktree: string, base: string): Promise<{ total: number }> {
-      const out = execFileSync("git", ["diff", "--shortstat", base], { cwd: worktree }).toString();
+      const out = runGit(["diff", "--shortstat", base], worktree).toString();
       const match = /(\d+) insertion|(\d+) deletion/.exec(out);
       return { total: match ? Number(match[1] ?? match[2] ?? 0) : 0 };
     },
     async revertFile(worktree: string, path: string): Promise<void> {
-      execFileSync("git", ["checkout", "--", path], { cwd: worktree });
+      runGit(["checkout", "--", path], worktree);
     },
     async markReady(repo: string, prNumber: string | number): Promise<void> {
       const state = loadGitState(paths);
@@ -337,24 +355,61 @@ function latestLogPath(paths: DemoPaths): string | null {
   return logs.length ? join(paths.runsDir, logs[logs.length - 1]) : null;
 }
 
-/** Poll events.jsonl until a "running tirion" line for `taskId` appears, or `timeoutMs` passes. */
-async function waitForTirionStart(paths: DemoPaths, taskId: string, timeoutMs: number): Promise<boolean> {
+/** The few events.jsonl entries the demo needs to show: task start, resume-from-checkpoints,
+ * "picked up again" and task-done. Never prints text read from the file: only a fixed label per
+ * event plus the task id, taken from `taskIds` (the demo's own list), never the file's own string. */
+export function demoLogHighlights(paths: DemoPaths, taskIds: string[]): string[] {
   const eventsPath = join(paths.runsDir, "events.jsonl");
+  if (!existsSync(eventsPath)) return [];
+  const lines = readFileSync(eventsPath, "utf8").split("\n").filter(Boolean);
+  const highlights: string[] = [];
+  for (const line of lines) {
+    let event: { agent?: string; task?: string | null; message?: string };
+    try {
+      event = JSON.parse(line);
+    } catch {
+      continue; // ignore malformed lines; events.jsonl is append-only so this should not happen
+    }
+    const message = event.message ?? "";
+    const taskId = taskIds.find((id) => id === event.task) ?? null;
+    const withTask = (label: string) => (taskId ? `${label}: ${taskId}` : label);
+    if (event.agent === "builder" && message.startsWith("running tirion")) {
+      highlights.push(withTask("task started"));
+    } else if (message === "resuming from checkpoints") {
+      highlights.push("resuming from checkpoints");
+    } else if (/^picked up again at task/.test(message)) {
+      highlights.push(withTask("picked up again"));
+    } else if (event.agent === "supervisor" && message.startsWith("done: ")) {
+      highlights.push(withTask("task done"));
+    }
+  }
+  return highlights;
+}
+
+/** Poll events.jsonl until a "running tirion" event for `taskId` appears AND the fake Tirion's
+ * calls.log has an entry for that task's session id, or `timeoutMs` passes. Both must hold: the
+ * log line is written just before the process starts, so it alone can still race the kill. */
+export async function waitForTirionStart(paths: DemoPaths, taskId: string, timeoutMs: number): Promise<boolean> {
+  const eventsPath = join(paths.runsDir, "events.jsonl");
+  const sessionId = `nl-${taskId}`;
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
+    let sawRunningTirion = false;
     if (existsSync(eventsPath)) {
       const lines = readFileSync(eventsPath, "utf8").split("\n").filter(Boolean);
       for (const line of lines) {
         try {
           const event = JSON.parse(line) as { agent?: string; task?: string; message?: string };
           if (event.agent === "builder" && event.task === taskId && (event.message ?? "").startsWith("running tirion")) {
-            return true;
+            sawRunningTirion = true;
+            break;
           }
         } catch {
           // ignore malformed lines; events.jsonl is append-only so this should not happen
         }
       }
     }
+    if (sawRunningTirion && tirionCallCount(paths, sessionId) > 0) return true;
     await new Promise((resolveWait) => setTimeout(resolveWait, 100));
   }
   return false;
@@ -393,7 +448,7 @@ export async function runDemo(options: DemoOptions = {}): Promise<number> {
   const secondTaskId = tasks[1]?.id ?? "demo-2";
   console.log("Starting the night run in a child process\u2026");
   const first = spawnChild(root, false);
-  const reachedTask2 = await waitForTirionStart(paths, secondTaskId, 20_000);
+  const reachedTask2 = await waitForTirionStart(paths, secondTaskId, 60_000);
   if (!reachedTask2) {
     // Never kill at a random moment: without task 2 in Tirion, a kill would not demonstrate a
     // resume at all, so stop the child cleanly and report the problem instead.
@@ -427,13 +482,13 @@ export async function runDemo(options: DemoOptions = {}): Promise<number> {
   }
 
   console.log("");
+  const logPath = latestLogPath(paths);
   if (options.keep) {
-    const logPath = latestLogPath(paths);
     console.log(`Log: ${logPath ?? "(none)"}`);
   } else {
-    const logPath = latestLogPath(paths);
-    console.log("Log:");
-    console.log(logPath ? readFileSync(logPath, "utf8") : "(none)");
+    console.log("Log (task start, checkpoint, kill and resume lines only):");
+    const highlights = demoLogHighlights(paths, tasks.map((t) => t.id));
+    console.log(highlights.length ? highlights.join("\n") : "(none)");
   }
   console.log(ok ? "All checks passed." : "Some checks failed.");
 

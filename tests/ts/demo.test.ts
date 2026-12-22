@@ -1,14 +1,16 @@
-import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   checkDemoResult,
+  demoLogHighlights,
   makeDemoCrew,
   readTonightTasks,
   runDemo,
   runDemoNight,
   setupDemo,
+  waitForTirionStart,
 } from "../../orchestrator/demo.ts";
 
 describe("demo.ts", () => {
@@ -76,6 +78,58 @@ describe("demo.ts", () => {
     const code = await runDemo({ keep: false });
     expect(code).toBe(0);
   }, 90_000);
+
+  it("waitForTirionStart only returns true once calls.log also has the session's line", async () => {
+    const root = mkdtempSync(join(tmpdir(), "nightlist-demo-test-"));
+    try {
+      const paths = setupDemo(root);
+      mkdirSync(paths.runsDir, { recursive: true });
+      const eventsPath = join(paths.runsDir, "events.jsonl");
+      writeFileSync(eventsPath, `${JSON.stringify({ agent: "builder", task: "demo-2", message: "running tirion (session nl-demo-2) in /x" })}\n`);
+
+      // The event line is there but calls.log is not yet: must not report Tirion started.
+      const tooEarly = await waitForTirionStart(paths, "demo-2", 300);
+      expect(tooEarly).toBe(false);
+
+      appendFileSync(paths.tirionCallsLog, "--prompt @x --session-id nl-demo-2 --resume-existing\n");
+      const nowStarted = await waitForTirionStart(paths, "demo-2", 2_000);
+      expect(nowStarted).toBe(true);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 10_000);
+
+  it("demoLogHighlights prints only fixed labels and known task ids, never text from the file", async () => {
+    const root = mkdtempSync(join(tmpdir(), "nightlist-demo-test-"));
+    try {
+      const paths = setupDemo(root);
+      mkdirSync(paths.runsDir, { recursive: true });
+      const eventsPath = join(paths.runsDir, "events.jsonl");
+      const events = [
+        { agent: "builder", task: "demo-1", message: "running tirion (session nl-demo-1) in /tmp/evil $(rm -rf /)" },
+        { agent: "supervisor", task: null, message: "resuming from checkpoints" },
+        { agent: "supervisor", task: "demo-2", message: "picked up again at task 2 of 3, step tirion" },
+        { agent: "supervisor", task: "demo-2", message: "done: https://example.invalid/demo-app/pull/1" },
+        { agent: "builder", task: "not-a-real-task", message: "running tirion (session nl-not-a-real-task) in /x" },
+      ];
+      writeFileSync(eventsPath, events.map((e) => JSON.stringify(e)).join("\n") + "\n");
+
+      const highlights = demoLogHighlights(paths, ["demo-1", "demo-2", "demo-3"]);
+
+      expect(highlights).toEqual([
+        "task started: demo-1",
+        "resuming from checkpoints",
+        "picked up again: demo-2",
+        "task done: demo-2",
+        "task started",
+      ]);
+      expect(highlights.join("\n")).not.toContain("rm -rf");
+      expect(highlights.join("\n")).not.toContain("example.invalid");
+      expect(highlights.join("\n")).not.toContain("not-a-real-task");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 
   describe("checkDemoResult catches a broken run", () => {
     async function freshDoneRun() {

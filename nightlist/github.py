@@ -180,13 +180,21 @@ class GitHub:
     def commit_all(self, worktree: Path, message: str, base: str | None = None) -> dict[str, object]:
         """Commit every change in the worktree. ``ahead`` counts commits the branch has over ``origin/<base>``.
 
-        Never stages ``node_modules`` at any depth.
+        Never stages ``node_modules`` at any depth. If ``node_modules`` is already covered by a
+        ``.gitignore``, ``git add`` warns and exits non-zero ("ignored by one of your .gitignore
+        files") even though the exclude pathspecs above already leave it out: that is a no-op, not
+        a failure.
         """
-        self._git(
-            worktree, "add", "-A", "--", ".",
-            ":(glob,exclude)node_modules", ":(glob,exclude)node_modules/**",
-            ":(glob,exclude)**/node_modules", ":(glob,exclude)**/node_modules/**",
+        result = self.run(
+            [
+                "git", "add", "-A", "--", ".",
+                ":(glob,exclude)node_modules", ":(glob,exclude)node_modules/**",
+                ":(glob,exclude)**/node_modules", ":(glob,exclude)**/node_modules/**",
+            ],
+            worktree,
         )
+        if result.code != 0 and "ignored by one of your .gitignore files" not in result.err:
+            raise GitHubError(f"git add failed ({result.code}): {result.err or result.out}")
         dirty = self.run(["git", "diff", "--cached", "--quiet"], worktree).code != 0
         if dirty:
             self._git(worktree, "-c", "user.name=NightList", "-c", "user.email=nightlist@users.noreply.github.com",

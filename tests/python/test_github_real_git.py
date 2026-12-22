@@ -201,3 +201,21 @@ def test_commit_all_never_stages_node_modules(world):
     assert commit2["committed"] is True and commit2["ahead"] == 1
     tracked = subprocess.run(["git", "ls-tree", "-r", "--name-only", "HEAD"], cwd=worktree, capture_output=True, text=True).stdout
     assert "node_modules" not in tracked and "app.py" in tracked
+
+
+def test_commit_all_tolerates_a_gitignored_node_modules(world):
+    """When node_modules is already covered by a .gitignore, `git add` warns and exits non-zero
+    even though the exclude pathspecs already leave it out. That must be a no-op, not a failure."""
+    gh, repo, _origin, _calls, targets = world
+    gh.create_worktree(repo, "t5")
+    worktree = targets / ".worktrees" / "t5"
+
+    (worktree / ".gitignore").write_text("node_modules/\n")
+    (worktree / "node_modules").mkdir()
+    (worktree / "node_modules" / "pkg.js").write_text("junk\n")
+    (worktree / "app.py").write_text("print('hi')\n")
+
+    commit = gh.commit_all(worktree, "nightlist(t5): add app with an ignored node_modules", "main")
+    assert commit["committed"] is True and commit["ahead"] == 1
+    tracked = subprocess.run(["git", "ls-tree", "-r", "--name-only", "HEAD"], cwd=worktree, capture_output=True, text=True).stdout
+    assert "node_modules" not in tracked and "app.py" in tracked and ".gitignore" in tracked
