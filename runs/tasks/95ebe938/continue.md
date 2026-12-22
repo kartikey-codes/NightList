@@ -1,0 +1,1 @@
+The connection dropped. Continue the task exactly where you stopped: check git status and the files you already changed, finish what is missing, run the tests, end with the short summary. Do not redo finished work. Do not commit or push.

@@ -1,0 +1,73 @@
+[
+  {
+    "task_id": "7b7e99bf",
+    "attempt": 1,
+    "finished_at": "2026-12-21T23:05:24.032Z",
+    "kind": "failed",
+    "exit_code": 1,
+    "error": "tirion exited with 1: non-interactive prompt requested permission; this permission needs an explicit non-interactive choice; --prompt-permission-mode allow-and-record allows this request once and records it, --prompt-permission-mode auto-approve-ask allows each request once without saving rules, and a matching PermissionRequest hook can answer the request",
+    "result": {
+      "schema_version": 1,
+      "session_id": "sess_704a282c5b48c287",
+      "outcome": {
+        "status": "failed"
+      },
+      "exit_code": 1,
+      "exit_classification": "permission_fail",
+      "incomplete": {
+        "reason": "fail_on_ask",
+        "had_tool_successes": true
+      },
+      "tools": {
+        "calls": 4,
+        "successes": 3,
+        "errors": 1,
+        "denials": 0
+      },
+      "permissions": {
+        "mode": "fail-on-ask",
+        "auto_approved": 2,
+        "denied": 2
+      },
+      "usage": {
+        "pricing_status": [
+          {
+            "provider": "claude_code",
+            "provider_profile": "claude-plan",
+            "model": "claude-sonnet-5",
+            "pricing": {
+              "origin": "models_dev_reference",
+              "estimate_only": true,
+              "accounting_unavailable": false
+            },
+            "reference_input_usd_micros_per_mtok": 2000000,
+            "reference_output_usd_micros_per_mtok": 10000000,
+            "usd_origin": "local_estimate",
+            "service_tier": "default",
+            "accounting_available": true,
+            "pin_rate_config_path": [
+              "base_model_facts",
+              "claude_code:claude-sonnet-5"
+            ]
+          }
+        ],
+        "session_incomplete": {
+          "reason": "memory_extraction_incomplete"
+        }
+      },
+      "provider": "claude_code",
+      "configured_model": "claude-sonnet-5",
+      "model_steps": 6,
+      "sandbox_degraded": false,
+      "approval_bypass": false,
+      "error": "non-interactive prompt requested permission; this permission needs an explicit non-interactive choice; --prompt-permission-mode allow-and-record allows this request once and records it, --prompt-permission-mode auto-approve-ask allows each request once without saving rules, and a matching PermissionRequest hook can answer the request",
+      "vortex": {
+        "phase": "unavailable",
+        "message": "Vortex is not enabled for organization ‘kartikey-codes’. Ask an administrator to enable it, or choose another organization. Check TIRION_VORTEX_CLOUD and TIRION_VORTEX_ORGANIZATION, then run `tirion vortex status`.",
+        "available_tools": [],
+        "first_request_tools": []
+      }
+    },
+    "stderr_tail": "tirion: session sess_704a282c5b48c287\nwarning: Vortex unavailable: Vortex is not enabled for organization ‘kartikey-codes’. Ask an administrator to enable it, or choose another organization · continuing without Vortex · check TIRION_VORTEX_CLOUD and TIRION_VORTEX_ORGANIZATION, then run `tirion vortex status`\ntool: read_slice, index.html\npermission: allowed once: the selected permission was applied\ntool: shell, curl -fsSL --max-time 15 http://ajax.googleapis.com/ajax/libs/jquery/1.11.1/jquery.min.js -o /tmp/jq.js 2>&1 | tail -20; ls -la /tmp/jq.js 2>&1; openssl dgst -sha384 -binary /tmp/jq.js 2>/dev/null | openssl base64 -A 2>/dev/null\npermission: allowed once: the selected permission was applied\ntool: shell, curl -fsSL --max-time 15 https://cdnjs.cloudflare.com/ajax/libs/jquery/1.11.1/jquery.min.js -o /tmp/jq.js 2>&1 | tail -20; ls -la /tmp/jq.js 2>&1\nwarning: Access: The sandbox may have blocked `curl -fsSL --max-time 15 https://cdnjs.cloudflare.com/ajax/libs/jquery/1.11.1/jquery.min.js -o /tmp/jq.js 2>&1 | tail -20; ls -la /tmp/jq.js 2>&1`, and nobody could be asked in this run, so it stayed confined.\ntool: shell, curl -fsSL --max-time 15 https://cdnjs.cloudflare.com/ajax/libs/jquery/1.11.1/jquery.min.js -o /tmp/jq.js 2>&1 | tail -20; ls -la /tmp/jq.js 2>&1, failed: exit 2\ntool: shell, find . -iname \"*.html\" -not -path \"./node_modules/*\" 2>/dev/null; echo \"---\"; grep -rn \"integrity\" . --include=\"*.html\" --include=\"*.js\" 2>/dev/null; echo \"---readme---\"; cat README.md 2>/dev/null | head -50; echo \"---agents---\"; find . -iname \"AGENTS.md\" -o -iname \"CONTRIBUTING.md\" 2>/dev/null\npermission: shell, denied under fail-on-ask: Network access needs your approval · Allow runs it without the sandbox; Deny doesn't run it at all.\npermission: denied once: the selected --prompt-permission-mode denied this request; choose allow-and-record or auto-approve-ask to allow eligible requests; the permission was applied\nwarning: could not close the session, its unfinished work is kept\ntirion: Resume with: tirion --resume sess_704a282c5b48c287\nwarning: stopped waiting at shutdown with memory extraction still pending; nothing was stopped by force\nwarning: final session usage is unavailable (memory_extraction_incomplete); the termination signal requested cancellation; observation deadlines did not force-abort unfinished work\ntirion: failed after 3m 22s, 4 tool calls, 1 failed, 1 file, claude-sonnet-5, session sess_704a282c5b48c287\nerror: non-interactive prompt requested permission; this permission needs an explicit non-interactive choice; --prompt-permission-mode allow-and-record allows this request once and records it, --prompt-permission-mode auto-approve-ask allows each request once without saving rules, and a matching PermissionRequest hook can answer the request"
+  }
+]
